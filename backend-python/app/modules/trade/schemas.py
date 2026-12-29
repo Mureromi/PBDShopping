@@ -16,6 +16,7 @@ class OrderPreviewItemOut(BaseModel):
     product_id: int
     merchant_id: int | None = None
     product_name: str
+    selected_options: str | None = None
     quantity: int
     unit_price: str
     unit_price_cents: int
@@ -66,7 +67,6 @@ class OrderCreateRequest(BaseModel):
     expected_total_cents: int | None = Field(default=None, ge=0)
     expected_items: list[ExpectedOrderItem] | None = Field(default=None, max_length=50)
     item_quantities: list[OrderCreateItemOverride] | None = Field(default=None)
-    ttl_seconds: int | None = Field(default=None, ge=1, le=86400)
 
 
 class OrderItemOut(BaseModel):

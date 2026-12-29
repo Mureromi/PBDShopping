@@ -79,7 +79,7 @@ async def test_verify_schema_passes_and_fails_loudly_on_missing_index_or_column(
 
     ok_res = verify_sqlite_db(db_path)
     assert ok_res["ok"] is True, ok_res["errors"]
-    assert ok_res["revision"] == "e03c5d8a2b14"
+    assert ok_res["revision"] == "f14d6e9b3c25"
     assert ok_res["idempotency_has_payload"] is True
     assert ok_res["counts"]["productcategory"] == 10
     assert ok_res["counts"]["product"] == 200

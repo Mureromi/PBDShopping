@@ -165,7 +165,7 @@ async def test_m51_migration_upgrade_from_d92b4c7f1a03(tmp_path: Path) -> None:
     con.commit()
     con.close()
 
-    await asyncio.to_thread(run_alembic_upgrade, db_url, "head")
+    await asyncio.to_thread(run_alembic_upgrade, db_url, "e03c5d8a2b14")
     con2 = sqlite3.connect(up_db)
     rev = con2.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     cols = [r[1] for r in con2.execute("PRAGMA table_info(idempotency_key)").fetchall()]

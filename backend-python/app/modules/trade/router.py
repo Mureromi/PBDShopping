@@ -64,7 +64,6 @@ async def create_order(
         expected_total_cents=req.expected_total_cents,
         expected_items=req.expected_items,
         item_quantities=req.item_quantities,
-        ttl_seconds=req.ttl_seconds,
     )
 
 

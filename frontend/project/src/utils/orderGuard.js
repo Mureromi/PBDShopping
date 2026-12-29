@@ -51,10 +51,10 @@ export function resolvePreviewItemsWithOptions(previewItems, snapshotByCartItemI
 
 /**
  * 生成提交给后端 POST /api/v1/orders 的 expected_items。
- * 默认 includeSelectedOptions=false 以兼容 M5.3 现有后端限制：
- * backend-python/app/modules/trade/service.py:498 当前将任何非空 exp.selected_options 无条件判为 409 CHECKOUT_ITEM_MISMATCH。
+ * P0 起后端已修复 selected_options 校验（仅在规格真正不匹配时返回 409 CHECKOUT_ITEM_MISMATCH），
+ * 因此默认 includeSelectedOptions=true，完整携带规格参与下单校验与幂等指纹。
  */
-export function toExpectedOrderItems(items, { includeSelectedOptions = false } = {}) {
+export function toExpectedOrderItems(items, { includeSelectedOptions = true } = {}) {
   return (items || [])
     .map(i => {
       const entry = {

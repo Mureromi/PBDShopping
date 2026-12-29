@@ -56,9 +56,25 @@ class Settings(BaseSettings):
     rate_limit_order: int = 60
     rate_limit_window_seconds: int = 60
 
-    # Continuous-runtime automatic expired-order closing interval (seconds)
+    # Continuous-runtime automatic expired-order closing interval (seconds) & server-managed TTL
+    order_ttl_seconds: int = 900
     order_timeout_sweep_enabled: bool = True
     order_timeout_sweep_seconds: float = 10.0
+    order_timeout_sweep_batch_size: int = 100
+
+    @field_validator("order_ttl_seconds")
+    @classmethod
+    def validate_order_ttl(cls, v: int) -> int:
+        if v < 1 or v > 86400:
+            raise ValueError("order_ttl_seconds must be between 1 and 86400")
+        return v
+
+    @field_validator("order_timeout_sweep_batch_size")
+    @classmethod
+    def validate_sweep_batch_size(cls, v: int) -> int:
+        if v < 1 or v > 1000:
+            raise ValueError("order_timeout_sweep_batch_size must be between 1 and 1000")
+        return v
 
     @field_validator("database_url", mode="before")
     @classmethod
@@ -76,9 +92,12 @@ class Settings(BaseSettings):
 
     @field_validator("jwt_secret", mode="before")
     @classmethod
-    def ensure_jwt_secret(cls, v: str | None) -> str:
+    def ensure_jwt_secret(cls, v: str | None, info) -> str:
         if v and len(str(v).strip()) >= 16:
             return str(v).strip()
+        app_env = str((info.data or {}).get("app_env", "dev")).lower()
+        if app_env != "dev":
+            raise ValueError("JWT_SECRET (>=16 chars) must be explicitly configured outside dev")
         # Ephemeral dev secret if not provided; production should always inject JWT_SECRET.
         return secrets.token_urlsafe(48)
 

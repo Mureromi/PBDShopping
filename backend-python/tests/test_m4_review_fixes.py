@@ -145,8 +145,10 @@ async def test_cross_merchant_rejected_both_orders_and_same_merchant_ok(m4_sweep
         assert inv104_post.available == inv104_pre and inv104_post.reserved == 0
 
 
-async def test_continuous_runtime_auto_close_without_admin_endpoint(m4_sweep_env) -> None:
+async def test_continuous_runtime_auto_close_without_admin_endpoint(m4_sweep_env, monkeypatch: pytest.MonkeyPatch) -> None:
     client, _ = m4_sweep_env
+    monkeypatch.setenv("ORDER_TTL_SECONDS", "1")
+    get_settings.cache_clear()
     h_a = await _login(client, "demo_buyer", "DemoBuyer#2026")
     h_adm = await _login(client, "demo_admin", "DemoAdmin#2026")
     sf = get_session_factory()
@@ -159,7 +161,7 @@ async def test_continuous_runtime_auto_close_without_admin_endpoint(m4_sweep_env
         await client.post(
             "/api/v1/orders",
             headers={**h_a, "Idempotency-Key": "auto_close_live_001"},
-            json={"cart_item_ids": [c1], "ttl_seconds": 1},
+            json={"cart_item_ids": [c1]},
         )
     ).json()["order"]
     oid = ord_res["order_id"]

@@ -12,7 +12,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-EXPECTED_REVISION = "e03c5d8a2b14"
+EXPECTED_REVISION = "f14d6e9b3c25"
 EXPECTED_TABLES = (
     "alembic_version",
     "admin",

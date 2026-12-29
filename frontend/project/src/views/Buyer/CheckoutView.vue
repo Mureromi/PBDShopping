@@ -389,7 +389,7 @@ async function handleSubmitOrder() {
   const pendingMap = readPendingIntentMap(snap.username)
   const existing = pendingMap[fingerprint]
   const idemKey = existing?.idemKey || makeIdemKey()
-  const expectedItems = toExpectedOrderItems(itemsWithOptions, { includeSelectedOptions: false })
+  const expectedItems = toExpectedOrderItems(itemsWithOptions, { includeSelectedOptions: true })
 
   pendingMap[fingerprint] = {
     idemKey,
