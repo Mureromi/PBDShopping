@@ -214,7 +214,6 @@ class Order(Base):
             name="ck_orders_status_valid",
         ),
         Index("idx_orders_status_expires", "Status", "ExpiresAt"),
-        Index("idx_orders_customer_order_id", "CustomerID", "OrderID"),
     )
 
     order_id: Mapped[int] = mapped_column("OrderID", Integer, primary_key=True, autoincrement=True)
