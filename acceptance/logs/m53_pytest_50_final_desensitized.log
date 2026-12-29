@@ -1,0 +1,63 @@
+All checks passed!
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- <REPO>/backend-python/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: <REPO>/backend-python
+configfile: pyproject.toml
+testpaths: tests
+plugins: asyncio-1.5.0, anyio-4.16.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 50 items
+
+tests/test_m1_mysql_integration.py::test_mysql_ready_and_schema SKIPPED  [  2%]
+tests/test_m1_mysql_integration.py::test_mysql_10_categories_and_200_seeded_products SKIPPED [  4%]
+tests/test_m1_mysql_integration.py::test_mysql_compat_and_v1_contracts SKIPPED [  6%]
+tests/test_m1_mysql_integration.py::test_mysql_description_only_search_diff_and_filter_rejection SKIPPED [  8%]
+tests/test_m1_sqlite_integration.py::test_cold_boot_auto_migrate_auto_seed_and_double_seed_idempotency PASSED [ 10%]
+tests/test_m1_sqlite_integration.py::test_all_six_money_columns_are_integer_cents_and_rounding_verified PASSED [ 12%]
+tests/test_m1_sqlite_integration.py::test_foreign_key_and_check_constraints_enforced PASSED [ 14%]
+tests/test_m1_sqlite_integration.py::test_restart_persistence_across_different_working_directory PASSED [ 16%]
+tests/test_m1_sqlite_integration.py::test_invalid_sqlite_path_fails_loudly_without_switching_db PASSED [ 18%]
+tests/test_m1_sqlite_integration.py::test_sqlite_search_diff_and_health_category_lookup PASSED [ 20%]
+tests/test_m1_unit.py::test_decimal_rounding_and_integer_cents_round_half_up PASSED [ 22%]
+tests/test_m1_unit.py::test_health_ready_and_trace_id_propagation PASSED [ 24%]
+tests/test_m1_unit.py::test_compat_catalog_contracts_and_rounding_boundary PASSED [ 26%]
+tests/test_m1_unit.py::test_v1_catalog_and_zero_stock PASSED             [ 28%]
+tests/test_m1_unit.py::test_search_description_only_diff_and_filter_rejection PASSED [ 30%]
+tests/test_m1_unit.py::test_ready_fails_503_when_db_unmigrated PASSED    [ 32%]
+tests/test_m2_closeout_and_degradation.py::test_paired_tea_vs_keyboard_switch_and_clarification PASSED [ 34%]
+tests/test_m2_closeout_and_degradation.py::test_exclude_health_no_personal_care_herbal_false_positive PASSED [ 36%]
+tests/test_m2_closeout_and_degradation.py::test_degradation_matrix_and_stale_index_across_modes PASSED [ 38%]
+tests/test_m2_search.py::test_parser_budgets_negation_stock_units_and_conflicts PASSED [ 40%]
+tests/test_m2_search.py::test_hybrid_mode_metadata_and_rrf PASSED        [ 42%]
+tests/test_m2_search.py::test_budget_inclusive_vs_exclusive_on_201 PASSED [ 44%]
+tests/test_m2_search.py::test_exclude_health_category_across_all_modes PASSED [ 46%]
+tests/test_m2_search.py::test_in_stock_excludes_103_while_m1_keyword_preserves_contrast PASSED [ 48%]
+tests/test_m2_search.py::test_stale_index_cannot_bypass_live_sqlite_mutations PASSED [ 50%]
+tests/test_m2_search.py::test_two_level_degradation_keeps_constraints_enforced PASSED [ 52%]
+tests/test_m2_search.py::test_conflict_empty_suggestions_and_bad_filters PASSED [ 54%]
+tests/test_m3_auth_cart_assistant.py::test_auth_login_logout_expiry_and_rbac PASSED [ 56%]
+tests/test_m3_auth_cart_assistant.py::test_multi_turn_grounding_policy_injection_and_isolation PASSED [ 58%]
+tests/test_m3_auth_cart_assistant.py::test_confirmation_idempotency_concurrency_and_rejections PASSED [ 60%]
+tests/test_m3_auth_cart_assistant.py::test_existing_m2_sqlite_upgrade_preserves_data PASSED [ 62%]
+tests/test_m3_auth_cart_assistant.py::test_compare_exact_two_and_ordinal_consistency PASSED [ 64%]
+tests/test_m3_auth_cart_assistant.py::test_coffee_canister_hash_collision_fix_and_stale_list_isolation PASSED [ 66%]
+tests/test_m4_review_fixes.py::test_cross_merchant_rejected_both_orders_and_same_merchant_ok PASSED [ 68%]
+tests/test_m4_review_fixes.py::test_continuous_runtime_auto_close_without_admin_endpoint PASSED [ 70%]
+tests/test_m4_review_fixes.py::test_payment_timeout_boundary_and_both_race_orders PASSED [ 72%]
+tests/test_m4_trade_concurrency.py::test_subset_checkout_cents_and_idempotency_across_restart PASSED [ 74%]
+tests/test_m4_trade_concurrency.py::test_last_unit_oversell_race_and_multi_item_rollback PASSED [ 76%]
+tests/test_m4_trade_concurrency.py::test_mock_pay_duplicates_mismatch_race_late_success_and_reconcile PASSED [ 78%]
+tests/test_m4_trade_concurrency.py::test_timeout_close_after_restart_and_price_delist_guard PASSED [ 80%]
+tests/test_m4_trade_concurrency.py::test_cross_account_order_isolation_get_my_order_and_html_compare PASSED [ 82%]
+tests/test_m4_trade_concurrency.py::test_m3_to_m4_sqlite_upgrade_and_independent_search_constraints PASSED [ 84%]
+tests/test_m51_review_fixes.py::test_m51_strict_idempotency_deleted_item_and_id_reuse PASSED [ 86%]
+tests/test_m51_review_fixes.py::test_m51_migration_upgrade_from_d92b4c7f1a03 PASSED [ 88%]
+tests/test_m51_review_fixes.py::test_m51_start_sh_verify_db_paths_and_reset_isolated_guards PASSED [ 90%]
+tests/test_m52_review_fixes.py::test_m52_scenario_a1_and_a2_product_bound_retry PASSED [ 92%]
+tests/test_m52_review_fixes.py::test_m52_reset_isolated_rechecks_after_confirmation PASSED [ 94%]
+tests/test_m53_review_fixes.py::test_m53_reset_isolated_rejects_registry_change_after_prompt PASSED [ 96%]
+tests/test_m5_delivery_boundaries.py::test_backend_mock_pay_and_admin_reconcile_rbac_boundaries PASSED [ 98%]
+tests/test_m5_delivery_boundaries.py::test_verify_schema_passes_and_fails_loudly_on_missing_index_or_column PASSED [100%]
+
+================== 46 passed, 4 skipped in 300.90s (0:05:00) ===================

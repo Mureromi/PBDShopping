@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360">
+  <defs>
+    <linearGradient id="bg-1063" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E5989B" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#E5989B" stop-opacity="0.34"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="360" fill="url(#bg-1063)" rx="16"/>
+  <circle cx="385" cy="76" r="54" fill="#E5989B" fill-opacity="0.16"/>
+  <circle cx="96" cy="292" r="72" fill="#E5989B" fill-opacity="0.12"/>
+  <rect x="32" y="28" width="96" height="32" rx="16" fill="#E5989B"/>
+  <text x="80" y="49" font-family="sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="middle">母婴</text>
+  <rect x="165" y="92" width="150" height="122" rx="22" fill="#ffffff" fill-opacity="0.92" stroke="#E5989B" stroke-width="2" stroke-opacity="0.35"/>
+  <circle cx="240" cy="144" r="28" fill="#E5989B" fill-opacity="0.2"/>
+  <rect x="206" y="182" width="68" height="10" rx="5" fill="#E5989B" fill-opacity="0.4"/>
+  <text x="240" y="262" font-family="sans-serif" font-size="22" font-weight="700" fill="#1f2937" text-anchor="middle">纯棉六层纱布浴巾 礼盒装</text>
+  <text x="240" y="294" font-family="sans-serif" font-size="19" font-weight="600" fill="#374151" text-anchor="middle"> S0010</text>
+  <text x="240" y="334" font-family="sans-serif" font-size="12" fill="#6b7280" text-anchor="middle">演示合成图 · ID #1063</text>
+</svg>

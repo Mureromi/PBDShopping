@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import secrets
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Stable backend-python root, independent of process current working directory.
+BACKEND_ROOT: Path = Path(__file__).resolve().parent.parent.parent
+DEFAULT_SQLITE_PATH: Path = BACKEND_ROOT / "data" / "pbd_shopping.db"
+DEFAULT_DATABASE_URL: str = f"sqlite+aiosqlite:///{DEFAULT_SQLITE_PATH}"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(BACKEND_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "PinBaoDong Smart Mall API"
+    app_env: str = "dev"
+    debug: bool = False
+    log_level: str = "INFO"
+    cors_origins: list[str] = [
+        "http://localhost:8080",
+        "http://localhost:8081",
+        "http://localhost:8082",
+        "http://localhost:3000",
+        "http://127.0.0.1:8080",
+        "http://127.0.0.1:8081",
+        "http://127.0.0.1:8082",
+    ]
+
+    # Default: file-based SQLite at a stable path under backend-python/data/pbd_shopping.db.
+    database_url: str = DEFAULT_DATABASE_URL
+    db_echo: bool = False
+    auto_migrate: bool = True
+    auto_seed_demo: bool = True
+
+    jwt_secret: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "pbd-shopping-api"
+    jwt_audience: str = "pbd-shopping-client"
+    jwt_expire_minutes: int = 120
+
+    search_index_dir: str = str(BACKEND_ROOT / "data" / "search_index")
+    static_dir: str = str(BACKEND_ROOT / "static")
+
+    # Rate limit settings (requests per window seconds)
+    rate_limit_login: int = 20
+    rate_limit_search: int = 120
+    rate_limit_assistant: int = 30
+    rate_limit_order: int = 60
+    rate_limit_window_seconds: int = 60
+
+    # Continuous-runtime automatic expired-order closing interval (seconds)
+    order_timeout_sweep_enabled: bool = True
+    order_timeout_sweep_seconds: float = 10.0
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def resolve_relative_sqlite_url(cls, v: str | None) -> str:
+        if not v or not str(v).strip():
+            return DEFAULT_DATABASE_URL
+        raw = str(v).strip()
+        if raw.startswith("sqlite+aiosqlite:///") and raw != "sqlite+aiosqlite:///:memory:":
+            path_part = raw.removeprefix("sqlite+aiosqlite:///")
+            p = Path(path_part)
+            if not p.is_absolute():
+                p = (BACKEND_ROOT / p).resolve()
+            return f"sqlite+aiosqlite:///{p}"
+        return raw
+
+    @field_validator("jwt_secret", mode="before")
+    @classmethod
+    def ensure_jwt_secret(cls, v: str | None) -> str:
+        if v and len(str(v).strip()) >= 16:
+            return str(v).strip()
+        # Ephemeral dev secret if not provided; production should always inject JWT_SECRET.
+        return secrets.token_urlsafe(48)
+
+    @property
+    def is_sqlite(self) -> bool:
+        return self.database_url.startswith("sqlite")
+
+    @property
+    def sqlite_path(self) -> Path | None:
+        if not self.database_url.startswith("sqlite+aiosqlite:///"):
+            return None
+        raw = self.database_url.removeprefix("sqlite+aiosqlite:///")
+        if raw == ":memory:":
+            return None
+        return Path(raw).resolve()
+
+    @property
+    def sync_database_url(self) -> str:
+        if self.database_url.startswith("sqlite+aiosqlite://"):
+            return self.database_url.replace("sqlite+aiosqlite://", "sqlite://", 1)
+        if self.database_url.startswith("mysql+asyncmy://"):
+            return self.database_url.replace("mysql+asyncmy://", "mysql+pymysql://", 1)
+        return self.database_url
+
+    @property
+    def search_index_path(self) -> Path:
+        return Path(self.search_index_dir)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

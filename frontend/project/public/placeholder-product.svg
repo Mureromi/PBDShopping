@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480" fill="none">
+  <rect width="480" height="480" rx="16" fill="#F5F6F7"/>
+  <rect x="168" y="156" width="144" height="120" rx="14" stroke="#CBD2DA" stroke-width="6" fill="#FFFFFF"/>
+  <circle cx="212" cy="198" r="14" fill="#E2E6EC"/>
+  <path d="M180 258L222 216L252 246L274 224L300 258H180Z" fill="#D5DBE3"/>
+  <text x="240" y="318" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#8C939D" text-anchor="middle">暂无商品图片</text>
+</svg>

@@ -1,63 +1,62 @@
 import { createApp } from 'vue'
-import App from './App.vue'
-import router from './router'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
-import axios from 'axios' // 导入 axios
+import '@/styles/tokens.css'
+import '@/styles/global.css'
 
-// 创建Vue应用实例
+import App from './App.vue'
+import router from './router'
+import { setAuthMetaProvider, setSessionMismatchHandler, setUnauthorizedHandler } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
+
 const app = createApp(App)
-
-// 创建Pinia实例
 const pinia = createPinia()
 
-// ================== Axios 全局配置 ==================
-// 1. 设置基础URL（可选）
-axios.defaults.baseURL = 'http://algorineko.top:8080/api'
-
-// 2. 设置默认请求头
-axios.defaults.headers.common['Content-Type'] = 'application/json'
-axios.defaults.headers.common['Accept'] = 'application/json'
-
-// 3. 允许跨域请求携带凭据
-axios.defaults.withCredentials = true
-
-// 4. 设置请求拦截器 - 自动添加 Token
-axios.interceptors.request.use(
-  config => {
-    const token = localStorage.getItem('token')
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`
-    }
-    return config
-  },
-  error => {
-    return Promise.reject(error)
-  }
-)
-
-// 5. 设置响应拦截器 - 处理401未授权错误
-axios.interceptors.response.use(
-  response => response,
-  error => {
-    if (error.response && error.response.status === 401) {
-      // 处理未授权错误（例如跳转到登录页）
-      localStorage.removeItem('token')
-      localStorage.removeItem('userInfo')
-      router.push('/login')
-    }
-    return Promise.reject(error)
-  }
-)
-
-// 将 axios 添加为全局属性（可选）
-app.config.globalProperties.$axios = axios
-
-// ================== 按顺序安装插件 ==================
 app.use(pinia)
 app.use(router)
 app.use(ElementPlus)
 
-// 最后挂载应用
+// 严格从 authStore 提供当前请求会话快照，禁止静默回退共享 localStorage
+setAuthMetaProvider(() => {
+  const authStore = useAuthStore(pinia)
+  return {
+    epoch: authStore.sessionEpoch,
+    token: authStore.token || '',
+    username: authStore.user?.username || authStore.storedUsernameHint || ''
+  }
+})
+
+// 共享认证被其他标签页变更时，立即中止旧会话请求并切换重新核验
+setSessionMismatchHandler(info => {
+  const authStore = useAuthStore(pinia)
+  authStore.handleSharedAuthMismatch(info)
+})
+
+// 统一处理当前身份的明确 401（立即清除受保护内容；导购页保留登录入口，受保护路由跳登录）
+setUnauthorizedHandler((_error, meta) => {
+  const authStore = useAuthStore(pinia)
+  const applied = authStore.handleUnauthorized(meta, '登录已过期或失效，请重新登录')
+  if (!applied) return
+  const current = router.currentRoute.value
+  if (current?.meta?.requiresAuth) {
+    router
+      .push({ path: '/login', query: { redirect: current.fullPath } })
+      .catch(() => {})
+  }
+})
+
+// 监听跨标签页登录、退出与切换账号，及切回前台时的身份一致性核对
+window.addEventListener('storage', event => {
+  const authStore = useAuthStore(pinia)
+  authStore.syncFromStorageEvent(event)
+})
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    const authStore = useAuthStore(pinia)
+    authStore.checkSharedAuthConsistency()
+  }
+})
+
 app.mount('#app')

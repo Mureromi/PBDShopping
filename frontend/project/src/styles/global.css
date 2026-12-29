@@ -1,0 +1,101 @@
+/* 拼宝东商城 — 全局基础样式 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  font-size: 14px;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background-color: var(--pbd-bg);
+  color: var(--pbd-text);
+  font-family: var(--pbd-font);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+:focus-visible {
+  outline: 2px solid var(--pbd-brand);
+  outline-offset: 2px;
+}
+
+.pbd-container {
+  width: 100%;
+  max-width: var(--pbd-container-max);
+  margin: 0 auto;
+  padding: 0 var(--pbd-space-5);
+}
+
+.pbd-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.pbd-surface {
+  background: var(--pbd-surface);
+  border: 1px solid var(--pbd-border);
+  border-radius: var(--pbd-radius-lg);
+}
+
+.pbd-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 768px) {
+  .pbd-container {
+    padding: 0 var(--pbd-space-3);
+  }
+}
+
+/* 统一 Element Plus 按钮与输入框精致度 */
+.el-button {
+  font-weight: 500;
+}
+
+.el-button--primary {
+  --el-button-bg-color: var(--pbd-brand);
+  --el-button-border-color: var(--pbd-brand);
+  --el-button-hover-bg-color: var(--pbd-brand-hover);
+  --el-button-hover-border-color: var(--pbd-brand-hover);
+  --el-button-active-bg-color: var(--pbd-brand-active);
+  --el-button-active-border-color: var(--pbd-brand-active);
+}
+
+.el-card {
+  border-color: var(--pbd-border);
+  border-radius: var(--pbd-radius-lg);
+}

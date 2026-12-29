@@ -1,0 +1,22 @@
+{
+  "seed": 2026,
+  "db_path": "<REPO>/backend-python/data/pbd_shopping.db",
+  "total_products": 200,
+  "active_products": 200,
+  "zero_stock_products": 20,
+  "min_product_id": 101,
+  "max_product_id": 1189,
+  "category_counts": {
+    "居家": 22,
+    "保健品": 22,
+    "美食": 20,
+    "数码": 22,
+    "服饰": 18,
+    "母婴": 18,
+    "个护": 18,
+    "严选": 20,
+    "运动": 20,
+    "杂项": 20
+  },
+  "snapshot_sha256": "0ce4fe1c79404ba9b320d8143e1fef025bf7f06b1582ef7f3c0137d985a003b4"
+}

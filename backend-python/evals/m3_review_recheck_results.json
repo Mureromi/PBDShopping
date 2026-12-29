@@ -1,0 +1,230 @@
+{
+  "note": "Post-fix regression check after generic unhashed vector overlap check (m3_heldout_eval.json first-run 9/10 kept untouched)",
+  "root_cause_ho_02": {
+    "query": "不要保健品 100元以内 咖啡罐",
+    "leaked_product": "#1140 可调节哑铃对装 礼盒装 S2910 (¥64.00)",
+    "bm25_score": null,
+    "vector_score": 0.133,
+    "exact_shared_features": [],
+    "blake2b_collisions": [
+      "bucket 521: query('咖啡', +1) <-> doc('s2910', +1)",
+      "bucket 1023: query('c2:咖啡', -1) <-> doc('c3:运动材', -1)"
+    ],
+    "fix": "LocalDenseVectorIndex.has_unhashed_overlap() enforced on vector-only candidates (generic, no ID/sentence hardcoding)"
+  },
+  "m2_40_regression_results": {
+    "hybrid": {
+      "recall_at_5": 0.7948,
+      "ndcg_at_5": 0.9601,
+      "unanswerable_empty_rate": "8/8",
+      "hard_constraint_violations": 0,
+      "p95_ms": 23.78
+    },
+    "bm25": {
+      "recall_at_5": 0.8054,
+      "ndcg_at_5": 0.9695,
+      "unanswerable_empty_rate": "8/8",
+      "hard_constraint_violations": 0,
+      "p95_ms": 18.2
+    },
+    "vector": {
+      "recall_at_5": 0.7522,
+      "ndcg_at_5": 0.8875,
+      "unanswerable_empty_rate": "8/8",
+      "hard_constraint_violations": 0,
+      "p95_ms": 33.35
+    }
+  },
+  "ho_02_before_after_and_controls": {
+    "ho_02_after": {
+      "total": 0,
+      "ids": [],
+      "excluded_summary": [
+        "over_budget: 3",
+        "vector_hash_collision: 1"
+      ]
+    },
+    "positive_coffee_400": {
+      "total": 3,
+      "ids": [
+        1107,
+        1091,
+        1099
+      ],
+      "excluded_summary": [
+        "vector_hash_collision: 1"
+      ]
+    },
+    "positive_dumbbell": {
+      "total": 3,
+      "ids": [
+        1132,
+        1140,
+        1148
+      ],
+      "excluded_summary": [
+        "vector_hash_collision: 2"
+      ]
+    }
+  },
+  "heldout_10_reclassified_regression_comparison": [
+    {
+      "id": "ho_01",
+      "query": "有货的 乌龙茶",
+      "before_passed": true,
+      "before_ids": [
+        1024,
+        1032,
+        101,
+        1029,
+        301
+      ],
+      "after_total": 29,
+      "after_ids": [
+        1024,
+        1032,
+        101,
+        1029,
+        301
+      ],
+      "excluded_summary": [
+        "out_of_stock: 4"
+      ]
+    },
+    {
+      "id": "ho_02",
+      "query": "不要保健品 100元以内 咖啡罐",
+      "before_passed": false,
+      "before_ids": [
+        1140
+      ],
+      "after_total": 0,
+      "after_ids": [],
+      "excluded_summary": [
+        "over_budget: 3",
+        "vector_hash_collision: 1"
+      ]
+    },
+    {
+      "id": "ho_03",
+      "query": "超过500元且低于1000元的数码",
+      "before_passed": true,
+      "before_ids": [
+        1117,
+        1114,
+        1128,
+        1124,
+        1116
+      ],
+      "after_total": 13,
+      "after_ids": [
+        1117,
+        1114,
+        1128,
+        1124,
+        1116
+      ],
+      "excluded_summary": [
+        "below_min_price: 6",
+        "over_budget: 4"
+      ]
+    },
+    {
+      "id": "ho_04",
+      "query": "高于9999元的茶",
+      "before_passed": true,
+      "before_ids": [],
+      "after_total": 0,
+      "after_ids": [],
+      "excluded_summary": [
+        "below_min_price: 34"
+      ]
+    },
+    {
+      "id": "ho_05",
+      "query": "排除美食 碧螺春",
+      "before_passed": true,
+      "before_ids": [],
+      "after_total": 0,
+      "after_ids": [],
+      "excluded_summary": [
+        "excluded_category:美食: 1"
+      ]
+    },
+    {
+      "id": "ho_06",
+      "query": "有货的 蓝牙音箱",
+      "before_passed": true,
+      "before_ids": [
+        1117,
+        1125,
+        1118,
+        1126
+      ],
+      "after_total": 4,
+      "after_ids": [
+        1117,
+        1125,
+        1118,
+        1126
+      ],
+      "excluded_summary": [
+        "out_of_stock: 1"
+      ]
+    },
+    {
+      "id": "ho_07",
+      "query": "150元以内 瑜伽垫 有货",
+      "before_passed": true,
+      "before_ids": [
+        1147
+      ],
+      "after_total": 1,
+      "after_ids": [
+        1147
+      ],
+      "excluded_summary": [
+        "over_budget: 3"
+      ]
+    },
+    {
+      "id": "ho_08",
+      "query": "低于50元的机械键盘",
+      "before_passed": true,
+      "before_ids": [],
+      "after_total": 0,
+      "after_ids": [],
+      "excluded_summary": [
+        "over_budget: 3"
+      ]
+    },
+    {
+      "id": "ho_09",
+      "query": "护手霜 不要保健品",
+      "before_passed": true,
+      "before_ids": [
+        1074,
+        1082,
+        1085,
+        1077
+      ],
+      "after_total": 4,
+      "after_ids": [
+        1074,
+        1082,
+        1085,
+        1077
+      ],
+      "excluded_summary": []
+    },
+    {
+      "id": "ho_10",
+      "query": "仅看有货 量子计算机",
+      "before_passed": true,
+      "before_ids": [],
+      "after_total": 0,
+      "after_ids": [],
+      "excluded_summary": []
+    }
+  ]
+}

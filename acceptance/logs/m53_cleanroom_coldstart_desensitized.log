@@ -1,0 +1,109 @@
+[PBD-Local] 检查前置工具...
+[PBD-Local] 环境版本: Python 3.12.16 | uv 0.13.9 (x86_64-unknown-linux-gnu) | node v22.23.5 | npm 12.2.2
+[PBD-Local] 首次安装后端依赖（uv sync --frozen）...
+Using CPython 3.12.16 interpreter at: /opt/pyenv/versions/3.12.16/bin/python3
+Creating virtual environment at: .venv
+   Building pbd-shopping-backend @ file://<CLEANROOM>
+      Built pbd-shopping-backend @ file://<CLEANROOM>
+Prepared 1 package in 609ms
+Installed 41 packages in 57ms
+ + aiosqlite==0.22.1
+ + alembic==1.20.1
+ + annotated-doc==0.0.7
+ + annotated-types==0.8.0
+ + anyio==4.16.0
+ + argon2-cffi==25.1.0
+ + argon2-cffi-bindings==26.2.0
+ + certifi==2026.11.20
+ + cffi==2.1.1
+ + click==8.5.1
+ + fastapi==0.168.4
+ + greenlet==3.5.6
+ + h11==0.16.0
+ + httpcore==1.0.9
+ + httptools==0.9.0
+ + httpx==0.29.0
+ + idna==3.22
+ + jieba==0.42.1
+ + mako==1.4.3
+ + markupsafe==3.0.4
+ + numpy==2.5.5
+ + opentelemetry-api==1.46.2
+ + pbd-shopping-backend==0.1.0 (from file://<CLEANROOM>
+ + pwdlib==0.4.2
+ + pycparser==3.12
+ + pydantic==2.14.4
+ + pydantic-core==2.50.5
+ + pydantic-settings==2.16.4
+ + pyjwt==2.15.1
+ + python-dotenv==1.2.4
+ + pyyaml==6.0.5
+ + rank-bm25==0.2.2
+ + sqlalchemy==2.1.10
+ + starlette==1.11.2
+ + structlog==26.1.0
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + uvicorn==0.58.0
+ + uvloop==0.24.0
+ + watchfiles==1.3.0
+ + websockets==17.4
+[PBD-Local] 首次安装前端依赖（npm ci）...
+npm warn deprecated inflight@1.0.6: This module is not supported, and leaks memory. Do not use it. Check out lru-cache if you want a good and tested way to coalesce async requests by a key value, which is much more comprehensive and powerful.
+npm warn deprecated stable@0.1.8: Modern JS already guarantees Array#sort() is a stable sort, so this library is deprecated. See the compatibility table on MDN: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort#browser_compatibility
+npm warn deprecated @babel/plugin-proposal-class-properties@7.18.6: This proposal has been merged to the ECMAScript standard and thus this plugin is no longer maintained. Please use @babel/plugin-transform-class-properties instead.
+npm warn deprecated @humanwhocodes/config-array@0.5.0: Use @eslint/config-array instead
+npm warn deprecated rimraf@3.0.2: Rimraf versions prior to v4 are no longer supported
+npm warn deprecated consolidate@0.15.1: Please upgrade to consolidate v1.0.0+ as it has been modernized with several long-awaited fixes implemented. Maintenance is supported by Forward Email at https://forwardemail.net ; follow/watch https://github.com/ladjs/consolidate for updates and release changelog
+npm warn deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported
+npm warn deprecated @humanwhocodes/object-schema@1.2.1: Use @eslint/object-schema instead
+npm warn deprecated webpack-chain@6.5.1: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
+npm warn deprecated eslint@7.32.0: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+
+added 989 packages, and audited 990 packages in 29s
+
+137 packages are looking for funding
+  run `npm fund` for details
+
+67 vulnerabilities (3 low, 23 moderate, 36 high, 5 critical)
+
+To address issues that do not require attention, run:
+  npm audit fix
+
+To address all issues (including breaking changes), run:
+  npm audit fix --force
+
+Run `npm audit` for details.
+npm warn install-scripts 4 packages had install scripts blocked because they are not covered by allowScripts:
+npm warn install-scripts   vue-demi@0.14.10 (postinstall: node -e "try{require('./scripts/postinstall.js')}catch(e){}")
+npm warn install-scripts   vue-demi@0.14.10 (postinstall: node -e "try{require('./scripts/postinstall.js')}catch(e){}")
+npm warn install-scripts   core-js@3.42.0 (postinstall: node -e "try{require('./postinstall')}catch(e){}")
+npm warn install-scripts   yorkie@2.0.0 (install: node bin/install.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+[PBD-Local] 使用 SQLite 数据库: <CLEANROOM>
+[PBD-Local] 等待后端就绪（最多 60s）...
+[PBD-Local] 等待前端就绪（最多 90s）...
+
+==========================================================
+  拼宝东智能商城（M5.3 本地 SQLite 演示版）已启动！
+----------------------------------------------------------
+  商品首页:   http://127.0.0.1:8095/demo/products
+  智能导购:   http://127.0.0.1:8095/demo/assistant
+  后端健康:   http://127.0.0.1:8015/health
+  接口文档:   http://127.0.0.1:8015/docs
+  数据库文件: <CLEANROOM>
+  运行日志:   <CLEANROOM> | <CLEANROOM>
+  停止命令:   ./start.sh stop
+==========================================================
+  提示：演示账号密码见项目根目录 README.md（仅限本地模拟支付）。
+=== VERIFY-DB (RELATIVE PATH) ===
+SCHEMA_VERIFY: PASS
+  db_file: pbd_shopping.db
+  alembic_version: e03c5d8a2b14 (expected e03c5d8a2b14)
+  tables: 21
+  counts: {'productcategory': 10, 'product': 200, 'inventory': 200, 'merchant': 3, 'customer': 2, 'policy_chunk': 4}
+  inventory.sold: True
+  orders.OrderNo: True
+  orders.OrderNo UNIQUE indexes: ['ix_orders_OrderNo', 'sqlite_autoindex_orders_1']
+  idempotency_key.request_payload_json: True

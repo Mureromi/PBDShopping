@@ -1,0 +1,1583 @@
+{
+  "note": "M2 frozen 40-query test set reused strictly as M3 regression check after generic relevance hardening (m2_snapshot/evals untouched)",
+  "bm25_version": "jieba-bm25-v1.1",
+  "vector_version": "1.1.0",
+  "cold_tokenizer_warmup_ms": 1557.56,
+  "first_query_after_warmup_ms": 157.87,
+  "results": {
+    "hybrid": {
+      "recall_at_5": 0.7936,
+      "ndcg_at_5": 0.9579,
+      "unanswerable_empty_rate": "8/8",
+      "hard_constraint_violations": 0,
+      "p95_ms": 19.78,
+      "per_query": [
+        {
+          "query_id": "test_01",
+          "query": "便携茶水分离杯 350mL",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            101,
+            1001,
+            1016,
+            1032,
+            1009,
+            1007,
+            1015,
+            1003,
+            102,
+            1012
+          ]
+        },
+        {
+          "query_id": "test_02",
+          "query": "350ml茶水分离杯",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            101,
+            1001,
+            1016,
+            1024,
+            1009,
+            1032,
+            1007,
+            1003,
+            1015,
+            1012
+          ]
+        },
+        {
+          "query_id": "test_03",
+          "query": "420mL 保温杯",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            104
+          ]
+        },
+        {
+          "query_id": "test_04",
+          "query": "500 mL 焖茶壶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            103
+          ]
+        },
+        {
+          "query_id": "test_05",
+          "query": "正山小种红茶 250g",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301,
+            1024,
+            101,
+            1029,
+            1032,
+            1021,
+            1006,
+            1007,
+            1009,
+            103
+          ]
+        },
+        {
+          "query_id": "test_06",
+          "query": "碧螺春 120g",
+          "unanswerable": false,
+          "recall5": 0.5,
+          "ndcg5": 0.8262,
+          "returned_ids": [
+            302
+          ]
+        },
+        {
+          "query_id": "test_07",
+          "query": "深海鱼油 120粒",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            202
+          ]
+        },
+        {
+          "query_id": "test_08",
+          "query": "紫砂旅行茶具",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            105,
+            1015,
+            1165,
+            1009,
+            1001,
+            1017,
+            1007,
+            102,
+            1157,
+            1072
+          ]
+        },
+        {
+          "query_id": "test_09",
+          "query": "S0006",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1059,
+            1041,
+            1095,
+            1006,
+            1115
+          ]
+        },
+        {
+          "query_id": "test_10",
+          "query": "65W氮化镓快充头",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1111,
+            1127,
+            1119
+          ]
+        },
+        {
+          "query_id": "test_11",
+          "query": "机械键盘 87键 茶轴",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1121,
+            1129,
+            1113
+          ]
+        },
+        {
+          "query_id": "test_12",
+          "query": "DHA EPA 鱼油",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            202
+          ]
+        },
+        {
+          "query_id": "test_13",
+          "query": "坐高铁泡茶，放包里别漏",
+          "unanswerable": false,
+          "recall5": 0.1389,
+          "ndcg5": 0.6863,
+          "returned_ids": [
+            101,
+            1007,
+            1024,
+            1015,
+            1003,
+            1032,
+            1009,
+            1017,
+            1012,
+            1001
+          ]
+        },
+        {
+          "query_id": "test_14",
+          "query": "送给爱喝茶的长辈的礼盒",
+          "unanswerable": false,
+          "recall5": 0.1351,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            201,
+            301,
+            1182,
+            203,
+            1180,
+            1021,
+            1016,
+            1029,
+            1177,
+            1178
+          ]
+        },
+        {
+          "query_id": "test_15",
+          "query": "能放进通勤背包的茶杯",
+          "unanswerable": false,
+          "recall5": 0.1481,
+          "ndcg5": 0.9307,
+          "returned_ids": [
+            101,
+            104,
+            1014,
+            1040,
+            1016,
+            1006,
+            1008,
+            1043,
+            1051,
+            1024
+          ]
+        },
+        {
+          "query_id": "test_16",
+          "query": "滴水不漏的外出茶壶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            103,
+            1024,
+            101,
+            1029,
+            1032,
+            301,
+            1021,
+            1006,
+            1007,
+            1009
+          ]
+        },
+        {
+          "query_id": "test_17",
+          "query": "双设备切换降噪耳机",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            401,
+            1118,
+            1126,
+            1110
+          ]
+        },
+        {
+          "query_id": "test_18",
+          "query": "高纯度鱼油软胶囊",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            202
+          ]
+        },
+        {
+          "query_id": "test_19",
+          "query": "出差登机便携个护",
+          "unanswerable": false,
+          "recall5": 0.1111,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1072,
+            1085,
+            1089,
+            1077,
+            1074,
+            1084,
+            1086,
+            1080,
+            1076,
+            1073
+          ]
+        },
+        {
+          "query_id": "test_20",
+          "query": "不占空间的运动健身器材",
+          "unanswerable": false,
+          "recall5": 0.3846,
+          "ndcg5": 0.7745,
+          "returned_ids": [
+            1144,
+            1140,
+            1150,
+            1143,
+            1139,
+            1147,
+            1148,
+            1136,
+            1131,
+            1132
+          ]
+        },
+        {
+          "query_id": "test_21",
+          "query": "松烟蜜香传统工艺红茶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301,
+            1047,
+            1053,
+            1050,
+            1024,
+            101,
+            1029,
+            1032,
+            1021,
+            1006
+          ]
+        },
+        {
+          "query_id": "test_22",
+          "query": "清香鲜爽小袋分装新茶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            302,
+            1018,
+            1167,
+            1034,
+            1026,
+            1029,
+            1022,
+            1031,
+            1033,
+            1024
+          ]
+        },
+        {
+          "query_id": "test_23",
+          "query": "找 160 元以内、有货的茶，不要保健品",
+          "unanswerable": false,
+          "recall5": 0.5556,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1016,
+            1027,
+            101,
+            1014,
+            1028,
+            102,
+            1022,
+            1034
+          ]
+        },
+        {
+          "query_id": "test_24",
+          "query": "排除保健品 草本茶多酚",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_25",
+          "query": "不要保健品 送爱喝茶的长辈",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301,
+            1029,
+            1021,
+            1016,
+            1008,
+            104,
+            1024,
+            101,
+            1019,
+            1032
+          ]
+        },
+        {
+          "query_id": "test_26",
+          "query": "157.99元以内的草本茶多酚",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_27",
+          "query": "200.01元以内的紫砂旅行茶具",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            105,
+            1001,
+            102,
+            101,
+            301,
+            103,
+            1016,
+            302,
+            1014,
+            1028
+          ]
+        },
+        {
+          "query_id": "test_28",
+          "query": "低于200元的保温杯",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_29",
+          "query": "有货的红茶礼盒",
+          "unanswerable": false,
+          "recall5": 0.1562,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301,
+            201,
+            1182,
+            1021,
+            1029,
+            1016,
+            1024,
+            1177,
+            1032,
+            1028
+          ]
+        },
+        {
+          "query_id": "test_30",
+          "query": "100元以内的有货茶叶",
+          "unanswerable": false,
+          "recall5": 0.6667,
+          "ndcg5": 0.6427,
+          "returned_ids": [
+            1022,
+            1034,
+            1028,
+            102
+          ]
+        },
+        {
+          "query_id": "test_31",
+          "query": "90元以内的瑜伽垫",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1147
+          ]
+        },
+        {
+          "query_id": "test_32",
+          "query": "100元以内的机械键盘",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1129
+          ]
+        },
+        {
+          "query_id": "test_33",
+          "query": "只要有货的茶具",
+          "unanswerable": false,
+          "recall5": 0.6,
+          "ndcg5": 0.792,
+          "returned_ids": [
+            1001,
+            1009,
+            1017,
+            1015,
+            1024,
+            1007,
+            1003,
+            1032,
+            1016,
+            1012
+          ]
+        },
+        {
+          "query_id": "test_34",
+          "query": "排除数码 耳机",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_35",
+          "query": "益生菌",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1174,
+            1182
+          ]
+        },
+        {
+          "query_id": "test_36",
+          "query": "奶瓶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1054,
+            1062,
+            1070
+          ]
+        },
+        {
+          "query_id": "test_37",
+          "query": "10 元以内的全新旗舰手机",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_38",
+          "query": "有货的西洋参枸杞元气礼盒",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_39",
+          "query": "只要保健品但不要保健品",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_40",
+          "query": "量子纠缠时光机",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        }
+      ]
+    },
+    "bm25": {
+      "recall_at_5": 0.8054,
+      "ndcg_at_5": 0.9695,
+      "unanswerable_empty_rate": "8/8",
+      "hard_constraint_violations": 0,
+      "p95_ms": 22.27,
+      "per_query": [
+        {
+          "query_id": "test_01",
+          "query": "便携茶水分离杯 350mL",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            101,
+            1006,
+            1005,
+            1010,
+            1001,
+            1016,
+            1032,
+            1015,
+            1029,
+            1007
+          ]
+        },
+        {
+          "query_id": "test_02",
+          "query": "350ml茶水分离杯",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            101,
+            1006,
+            1005,
+            1010,
+            1001,
+            1016,
+            1024,
+            1029,
+            1032,
+            301
+          ]
+        },
+        {
+          "query_id": "test_03",
+          "query": "420mL 保温杯",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            104
+          ]
+        },
+        {
+          "query_id": "test_04",
+          "query": "500 mL 焖茶壶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            103
+          ]
+        },
+        {
+          "query_id": "test_05",
+          "query": "正山小种红茶 250g",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301,
+            1024,
+            101,
+            1029,
+            1032,
+            1021,
+            1006,
+            1007,
+            1009,
+            103
+          ]
+        },
+        {
+          "query_id": "test_06",
+          "query": "碧螺春 120g",
+          "unanswerable": false,
+          "recall5": 0.5,
+          "ndcg5": 0.8262,
+          "returned_ids": [
+            302
+          ]
+        },
+        {
+          "query_id": "test_07",
+          "query": "深海鱼油 120粒",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            202
+          ]
+        },
+        {
+          "query_id": "test_08",
+          "query": "紫砂旅行茶具",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            105,
+            1009,
+            1001,
+            1017,
+            1007,
+            1015,
+            102,
+            1157,
+            1165,
+            1072
+          ]
+        },
+        {
+          "query_id": "test_09",
+          "query": "S0006",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1059,
+            1041,
+            1095,
+            1115,
+            1006
+          ]
+        },
+        {
+          "query_id": "test_10",
+          "query": "65W氮化镓快充头",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1127,
+            1111,
+            1119
+          ]
+        },
+        {
+          "query_id": "test_11",
+          "query": "机械键盘 87键 茶轴",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1121,
+            1129,
+            1113
+          ]
+        },
+        {
+          "query_id": "test_12",
+          "query": "DHA EPA 鱼油",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            202
+          ]
+        },
+        {
+          "query_id": "test_13",
+          "query": "坐高铁泡茶，放包里别漏",
+          "unanswerable": false,
+          "recall5": 0.1111,
+          "ndcg5": 0.6326,
+          "returned_ids": [
+            101,
+            1024,
+            1032,
+            105,
+            104,
+            1007,
+            1009,
+            1001,
+            1003,
+            1015
+          ]
+        },
+        {
+          "query_id": "test_14",
+          "query": "送给爱喝茶的长辈的礼盒",
+          "unanswerable": false,
+          "recall5": 0.1351,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            201,
+            301,
+            203,
+            1182,
+            1021,
+            1180,
+            1029,
+            1016,
+            1024,
+            1032
+          ]
+        },
+        {
+          "query_id": "test_15",
+          "query": "能放进通勤背包的茶杯",
+          "unanswerable": false,
+          "recall5": 0.1852,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            101,
+            104,
+            1014,
+            1016,
+            1006,
+            1008,
+            1043,
+            1051,
+            1024,
+            1029
+          ]
+        },
+        {
+          "query_id": "test_16",
+          "query": "滴水不漏的外出茶壶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            103,
+            1024,
+            101,
+            1029,
+            1032,
+            301,
+            1021,
+            1006,
+            1007,
+            1009
+          ]
+        },
+        {
+          "query_id": "test_17",
+          "query": "双设备切换降噪耳机",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            401,
+            1118,
+            1126,
+            1110
+          ]
+        },
+        {
+          "query_id": "test_18",
+          "query": "高纯度鱼油软胶囊",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            202
+          ]
+        },
+        {
+          "query_id": "test_19",
+          "query": "出差登机便携个护",
+          "unanswerable": false,
+          "recall5": 0.1111,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1072,
+            1085,
+            1077,
+            1089,
+            1074,
+            1084,
+            1086,
+            1080,
+            1076,
+            1073
+          ]
+        },
+        {
+          "query_id": "test_20",
+          "query": "不占空间的运动健身器材",
+          "unanswerable": false,
+          "recall5": 0.3846,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1150,
+            1143,
+            1144,
+            1139,
+            1147,
+            1140,
+            1135,
+            1137,
+            1145,
+            1142
+          ]
+        },
+        {
+          "query_id": "test_21",
+          "query": "松烟蜜香传统工艺红茶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301,
+            1047,
+            1053,
+            1050,
+            1024,
+            101,
+            1029,
+            1032,
+            1021,
+            1006
+          ]
+        },
+        {
+          "query_id": "test_22",
+          "query": "清香鲜爽小袋分装新茶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            302,
+            1018,
+            1034,
+            1026,
+            1029,
+            1022,
+            1031,
+            1033,
+            1024,
+            101
+          ]
+        },
+        {
+          "query_id": "test_23",
+          "query": "找 160 元以内、有货的茶，不要保健品",
+          "unanswerable": false,
+          "recall5": 0.5556,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            101,
+            1016,
+            1014,
+            1028,
+            102,
+            1022,
+            1034
+          ]
+        },
+        {
+          "query_id": "test_24",
+          "query": "排除保健品 草本茶多酚",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_25",
+          "query": "不要保健品 送爱喝茶的长辈",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301,
+            1024,
+            101,
+            1029,
+            1032,
+            1021,
+            1006,
+            1007,
+            1009,
+            103
+          ]
+        },
+        {
+          "query_id": "test_26",
+          "query": "157.99元以内的草本茶多酚",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_27",
+          "query": "200.01元以内的紫砂旅行茶具",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            105,
+            1001,
+            102,
+            101,
+            301,
+            103,
+            1016,
+            302,
+            1014,
+            1028
+          ]
+        },
+        {
+          "query_id": "test_28",
+          "query": "低于200元的保温杯",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_29",
+          "query": "有货的红茶礼盒",
+          "unanswerable": false,
+          "recall5": 0.125,
+          "ndcg5": 0.9218,
+          "returned_ids": [
+            301,
+            1021,
+            1029,
+            1016,
+            1024,
+            1032,
+            1028,
+            201,
+            101,
+            1006
+          ]
+        },
+        {
+          "query_id": "test_30",
+          "query": "100元以内的有货茶叶",
+          "unanswerable": false,
+          "recall5": 0.6667,
+          "ndcg5": 0.6427,
+          "returned_ids": [
+            1022,
+            1034,
+            1028,
+            102
+          ]
+        },
+        {
+          "query_id": "test_31",
+          "query": "90元以内的瑜伽垫",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1147
+          ]
+        },
+        {
+          "query_id": "test_32",
+          "query": "100元以内的机械键盘",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1129
+          ]
+        },
+        {
+          "query_id": "test_33",
+          "query": "只要有货的茶具",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            105,
+            1009,
+            1001,
+            1017,
+            102,
+            1024,
+            101,
+            1029,
+            1032,
+            301
+          ]
+        },
+        {
+          "query_id": "test_34",
+          "query": "排除数码 耳机",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_35",
+          "query": "益生菌",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1182,
+            1174
+          ]
+        },
+        {
+          "query_id": "test_36",
+          "query": "奶瓶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1054,
+            1062,
+            1070
+          ]
+        },
+        {
+          "query_id": "test_37",
+          "query": "10 元以内的全新旗舰手机",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_38",
+          "query": "有货的西洋参枸杞元气礼盒",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_39",
+          "query": "只要保健品但不要保健品",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_40",
+          "query": "量子纠缠时光机",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        }
+      ]
+    },
+    "vector": {
+      "recall_at_5": 0.7557,
+      "ndcg_at_5": 0.8942,
+      "unanswerable_empty_rate": "8/8",
+      "hard_constraint_violations": 0,
+      "p95_ms": 14.55,
+      "per_query": [
+        {
+          "query_id": "test_01",
+          "query": "便携茶水分离杯 350mL",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            101,
+            1001,
+            1016,
+            1009,
+            1032,
+            102,
+            1007,
+            1012,
+            1003,
+            1015
+          ]
+        },
+        {
+          "query_id": "test_02",
+          "query": "350ml茶水分离杯",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            101,
+            1001,
+            1016,
+            1009,
+            1012,
+            1007,
+            1003,
+            1032,
+            1024,
+            1015
+          ]
+        },
+        {
+          "query_id": "test_03",
+          "query": "420mL 保温杯",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            104
+          ]
+        },
+        {
+          "query_id": "test_04",
+          "query": "500 mL 焖茶壶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            103
+          ]
+        },
+        {
+          "query_id": "test_05",
+          "query": "正山小种红茶 250g",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301
+          ]
+        },
+        {
+          "query_id": "test_06",
+          "query": "碧螺春 120g",
+          "unanswerable": false,
+          "recall5": 0.5,
+          "ndcg5": 0.8262,
+          "returned_ids": [
+            302
+          ]
+        },
+        {
+          "query_id": "test_07",
+          "query": "深海鱼油 120粒",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            202
+          ]
+        },
+        {
+          "query_id": "test_08",
+          "query": "紫砂旅行茶具",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            105,
+            1015,
+            1165
+          ]
+        },
+        {
+          "query_id": "test_09",
+          "query": "S0006",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1059,
+            1095,
+            1041,
+            1006,
+            1115
+          ]
+        },
+        {
+          "query_id": "test_10",
+          "query": "65W氮化镓快充头",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1111,
+            1127,
+            1119
+          ]
+        },
+        {
+          "query_id": "test_11",
+          "query": "机械键盘 87键 茶轴",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1121,
+            1129,
+            1113
+          ]
+        },
+        {
+          "query_id": "test_12",
+          "query": "DHA EPA 鱼油",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            202
+          ]
+        },
+        {
+          "query_id": "test_13",
+          "query": "坐高铁泡茶，放包里别漏",
+          "unanswerable": false,
+          "recall5": 0.1111,
+          "ndcg5": 0.6326,
+          "returned_ids": [
+            101,
+            1015,
+            1007,
+            1003,
+            1012,
+            1006,
+            103,
+            1017,
+            1024,
+            1009
+          ]
+        },
+        {
+          "query_id": "test_14",
+          "query": "送给爱喝茶的长辈的礼盒",
+          "unanswerable": false,
+          "recall5": 0.1081,
+          "ndcg5": 0.9307,
+          "returned_ids": [
+            201,
+            301,
+            1182,
+            1177,
+            203,
+            1178,
+            1180,
+            1016,
+            1021,
+            1019
+          ]
+        },
+        {
+          "query_id": "test_15",
+          "query": "能放进通勤背包的茶杯",
+          "unanswerable": false,
+          "recall5": 0.0741,
+          "ndcg5": 0.7878,
+          "returned_ids": [
+            101,
+            104,
+            1040
+          ]
+        },
+        {
+          "query_id": "test_16",
+          "query": "滴水不漏的外出茶壶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            103
+          ]
+        },
+        {
+          "query_id": "test_17",
+          "query": "双设备切换降噪耳机",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            401,
+            1126,
+            1118,
+            1110
+          ]
+        },
+        {
+          "query_id": "test_18",
+          "query": "高纯度鱼油软胶囊",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            202
+          ]
+        },
+        {
+          "query_id": "test_19",
+          "query": "出差登机便携个护",
+          "unanswerable": false,
+          "recall5": 0.0889,
+          "ndcg5": 0.8688,
+          "returned_ids": [
+            1072,
+            1089,
+            1077,
+            1085
+          ]
+        },
+        {
+          "query_id": "test_20",
+          "query": "不占空间的运动健身器材",
+          "unanswerable": false,
+          "recall5": 0.3846,
+          "ndcg5": 0.5994,
+          "returned_ids": [
+            1140,
+            1144,
+            1139,
+            1147,
+            1143,
+            1150,
+            1148,
+            1132,
+            1136,
+            1131
+          ]
+        },
+        {
+          "query_id": "test_21",
+          "query": "松烟蜜香传统工艺红茶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301
+          ]
+        },
+        {
+          "query_id": "test_22",
+          "query": "清香鲜爽小袋分装新茶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            302,
+            1167
+          ]
+        },
+        {
+          "query_id": "test_23",
+          "query": "找 160 元以内、有货的茶，不要保健品",
+          "unanswerable": false,
+          "recall5": 0.2222,
+          "ndcg5": 0.5531,
+          "returned_ids": [
+            1027,
+            1016
+          ]
+        },
+        {
+          "query_id": "test_24",
+          "query": "排除保健品 草本茶多酚",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_25",
+          "query": "不要保健品 送爱喝茶的长辈",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            301,
+            1016,
+            1019,
+            1029,
+            1021,
+            104,
+            1008
+          ]
+        },
+        {
+          "query_id": "test_26",
+          "query": "157.99元以内的草本茶多酚",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_27",
+          "query": "200.01元以内的紫砂旅行茶具",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            105
+          ]
+        },
+        {
+          "query_id": "test_28",
+          "query": "低于200元的保温杯",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_29",
+          "query": "有货的红茶礼盒",
+          "unanswerable": false,
+          "recall5": 0.0938,
+          "ndcg5": 0.8348,
+          "returned_ids": [
+            301,
+            201,
+            1182,
+            1177
+          ]
+        },
+        {
+          "query_id": "test_30",
+          "query": "100元以内的有货茶叶",
+          "unanswerable": false,
+          "recall5": 0.0,
+          "ndcg5": 0.0,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_31",
+          "query": "90元以内的瑜伽垫",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1147
+          ]
+        },
+        {
+          "query_id": "test_32",
+          "query": "100元以内的机械键盘",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1129
+          ]
+        },
+        {
+          "query_id": "test_33",
+          "query": "只要有货的茶具",
+          "unanswerable": false,
+          "recall5": 0.6,
+          "ndcg5": 0.5804,
+          "returned_ids": [
+            1015,
+            1001,
+            1009,
+            1017,
+            1104,
+            1007,
+            1003,
+            1012,
+            1024,
+            1016
+          ]
+        },
+        {
+          "query_id": "test_34",
+          "query": "排除数码 耳机",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_35",
+          "query": "益生菌",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1174,
+            1182
+          ]
+        },
+        {
+          "query_id": "test_36",
+          "query": "奶瓶",
+          "unanswerable": false,
+          "recall5": 1.0,
+          "ndcg5": 1.0,
+          "returned_ids": [
+            1062,
+            1054,
+            1070
+          ]
+        },
+        {
+          "query_id": "test_37",
+          "query": "10 元以内的全新旗舰手机",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_38",
+          "query": "有货的西洋参枸杞元气礼盒",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_39",
+          "query": "只要保健品但不要保健品",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        },
+        {
+          "query_id": "test_40",
+          "query": "量子纠缠时光机",
+          "unanswerable": true,
+          "empty_ok": true,
+          "returned_ids": []
+        }
+      ]
+    }
+  }
+}

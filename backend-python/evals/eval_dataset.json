@@ -1,0 +1,1122 @@
+{
+  "dataset_version": "m2-v1.0-frozen",
+  "snapshot_sha256": "0ce4fe1c79404ba9b320d8143e1fef025bf7f06b1582ef7f3c0137d985a003b4",
+  "annotation_disclaimer": "由脚本基于 seed=2026 固定商品目录初标生成，待人工复核后可升级为 human_verified。",
+  "split_counts": {
+    "dev": 20,
+    "test": 40
+  },
+  "queries": [
+    {
+      "query_id": "dev_01",
+      "split": "dev",
+      "type": "exact",
+      "query": "350 mL 茶水分离杯",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "101": 2
+      },
+      "unanswerable": false,
+      "notes": "空格与单位格式差异",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_02",
+      "split": "dev",
+      "type": "exact",
+      "query": "竹木公道杯 300mL",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "102": 2
+      },
+      "unanswerable": false,
+      "notes": "精确商品名查找（缺图样本）",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_03",
+      "split": "dev",
+      "type": "exact",
+      "query": "旗舰降噪耳机 X900",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "401": 2,
+        "1110": 1,
+        "1118": 1,
+        "1126": 1
+      },
+      "unanswerable": false,
+      "notes": "精确型号查找",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_04",
+      "split": "dev",
+      "type": "exact",
+      "query": "S0210",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1027": 2
+      },
+      "unanswerable": false,
+      "notes": "商品编码查找",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_05",
+      "split": "dev",
+      "type": "scene",
+      "query": "防漏硅胶圈",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "103": 2
+      },
+      "unanswerable": false,
+      "notes": "仅描述命中（零库存）",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_06",
+      "split": "dev",
+      "type": "scene",
+      "query": "茶水分离方便携带",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "101": 2,
+        "1005": 1,
+        "1006": 2,
+        "1010": 1
+      },
+      "unanswerable": false,
+      "notes": "描述短语场景",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_07",
+      "split": "dev",
+      "type": "scene",
+      "query": "防潮铝罐红茶",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "301": 2
+      },
+      "unanswerable": false,
+      "notes": "跨名称与描述组合",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_08",
+      "split": "dev",
+      "type": "scene",
+      "query": "主动降噪长续航耳机",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "401": 2,
+        "1110": 2,
+        "1118": 2,
+        "1126": 2
+      },
+      "unanswerable": false,
+      "notes": "功能诉求组合",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_09",
+      "split": "dev",
+      "type": "constraint",
+      "query": "160元以内的茶",
+      "expected_constraints": {
+        "max_price_cents": 16000,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {
+        "101": 2,
+        "102": 2,
+        "201": 2,
+        "1014": 2,
+        "1016": 2,
+        "1022": 1,
+        "1027": 2,
+        "1028": 2,
+        "1034": 2,
+        "1129": 2
+      },
+      "unanswerable": false,
+      "notes": "预算上限含边界",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_10",
+      "split": "dev",
+      "type": "constraint",
+      "query": "200元以内不要保健品 茶",
+      "expected_constraints": {
+        "max_price_cents": 20000,
+        "max_price_inclusive": true,
+        "exclude_categories": [
+          "保健品"
+        ]
+      },
+      "relevant_grades": {
+        "101": 2,
+        "102": 2,
+        "103": 2,
+        "104": 1,
+        "301": 2,
+        "302": 2,
+        "1001": 2,
+        "1014": 2,
+        "1016": 2,
+        "1022": 1,
+        "1028": 2,
+        "1034": 1,
+        "1129": 2
+      },
+      "unanswerable": false,
+      "notes": "预算+排除保健品",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_11",
+      "split": "dev",
+      "type": "constraint",
+      "query": "仅看有货 防漏硅胶圈",
+      "expected_constraints": {
+        "in_stock_only": true
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "仅看有货排除唯一零库存#103",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_12",
+      "split": "dev",
+      "type": "constraint",
+      "query": "不超过200元的保温杯",
+      "expected_constraints": {
+        "max_price_cents": 20000,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {
+        "104": 2
+      },
+      "unanswerable": false,
+      "notes": "精确200.00边界入选",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_13",
+      "split": "dev",
+      "type": "constraint",
+      "query": "158元以内的草本茶多酚",
+      "expected_constraints": {
+        "max_price_cents": 15800,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {
+        "201": 2
+      },
+      "unanswerable": false,
+      "notes": "158.00元含边界入选",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_14",
+      "split": "dev",
+      "type": "constraint",
+      "query": "低于158元的草本茶多酚",
+      "expected_constraints": {
+        "max_price_cents": 15800,
+        "max_price_inclusive": false
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "严格小于158.00排除#201",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_15",
+      "split": "dev",
+      "type": "constraint",
+      "query": "有货的 瑜伽垫",
+      "expected_constraints": {
+        "in_stock_only": true
+      },
+      "relevant_grades": {
+        "1131": 2,
+        "1139": 2,
+        "1147": 2
+      },
+      "unanswerable": false,
+      "notes": "运动品类有货筛选",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_16",
+      "split": "dev",
+      "type": "category",
+      "query": "快充头",
+      "expected_constraints": {
+        "category_ids": [
+          1043000
+        ]
+      },
+      "relevant_grades": {
+        "1111": 2,
+        "1119": 2,
+        "1127": 2
+      },
+      "unanswerable": false,
+      "notes": "数码分类限定",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_17",
+      "split": "dev",
+      "type": "category",
+      "query": "维生素",
+      "expected_constraints": {
+        "category_ids": [
+          10990001
+        ]
+      },
+      "relevant_grades": {
+        "1171": 2,
+        "1176": 2,
+        "1179": 2,
+        "1184": 2,
+        "1187": 2
+      },
+      "unanswerable": false,
+      "notes": "保健品分类限定",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_18",
+      "split": "dev",
+      "type": "no_answer",
+      "query": "10元以内的旗舰降噪耳机",
+      "expected_constraints": {
+        "max_price_cents": 1000,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "超低预算无匹配",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_19",
+      "split": "dev",
+      "type": "no_answer",
+      "query": "200元以内的紫砂旅行茶具",
+      "expected_constraints": {
+        "max_price_cents": 20000,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "#105价格为200.01超预算",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "dev_20",
+      "split": "dev",
+      "type": "no_answer",
+      "query": "高于500元且低于100元的茶",
+      "expected_constraints": {
+        "min_price_cents": 50000,
+        "min_price_inclusive": false,
+        "max_price_cents": 10000,
+        "max_price_inclusive": false
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "价格区间冲突无解",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_01",
+      "split": "test",
+      "type": "exact",
+      "query": "便携茶水分离杯 350mL",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "101": 2
+      },
+      "unanswerable": false,
+      "notes": "精确商品名",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_02",
+      "split": "test",
+      "type": "exact",
+      "query": "350ml茶水分离杯",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "101": 2
+      },
+      "unanswerable": false,
+      "notes": "无空格小写单位归一化",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_03",
+      "split": "test",
+      "type": "exact",
+      "query": "420mL 保温杯",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "104": 2
+      },
+      "unanswerable": false,
+      "notes": "容量+品类",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_04",
+      "split": "test",
+      "type": "exact",
+      "query": "500 mL 焖茶壶",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "103": 2
+      },
+      "unanswerable": false,
+      "notes": "容量单位含空格",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_05",
+      "split": "test",
+      "type": "exact",
+      "query": "正山小种红茶 250g",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "301": 2
+      },
+      "unanswerable": false,
+      "notes": "茶名+克重",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_06",
+      "split": "test",
+      "type": "exact",
+      "query": "碧螺春 120g",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "202": 1,
+        "302": 2
+      },
+      "unanswerable": false,
+      "notes": "茶名+克重",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_07",
+      "split": "test",
+      "type": "exact",
+      "query": "深海鱼油 120粒",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "202": 2
+      },
+      "unanswerable": false,
+      "notes": "保健品规格精确查",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_08",
+      "split": "test",
+      "type": "exact",
+      "query": "紫砂旅行茶具",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "105": 2
+      },
+      "unanswerable": false,
+      "notes": "精准名称",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_09",
+      "split": "test",
+      "type": "exact",
+      "query": "S0006",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1006": 2,
+        "1041": 2,
+        "1059": 2,
+        "1095": 2,
+        "1115": 2
+      },
+      "unanswerable": false,
+      "notes": "编码查找",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_10",
+      "split": "test",
+      "type": "exact",
+      "query": "65W氮化镓快充头",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1111": 2,
+        "1119": 2,
+        "1127": 2
+      },
+      "unanswerable": false,
+      "notes": "功率规格",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_11",
+      "split": "test",
+      "type": "exact",
+      "query": "机械键盘 87键 茶轴",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1113": 2,
+        "1121": 2,
+        "1129": 2
+      },
+      "unanswerable": false,
+      "notes": "多词规格",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_12",
+      "split": "test",
+      "type": "exact",
+      "query": "DHA EPA 鱼油",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "202": 2
+      },
+      "unanswerable": false,
+      "notes": "描述英文成分词",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_13",
+      "split": "test",
+      "type": "scene",
+      "query": "坐高铁泡茶，放包里别漏",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "101": 2,
+        "103": 1,
+        "105": 1,
+        "201": 1,
+        "301": 1,
+        "302": 1,
+        "1001": 1,
+        "1003": 1,
+        "1006": 2,
+        "1007": 1,
+        "1008": 1,
+        "1009": 1,
+        "1011": 1,
+        "1014": 2,
+        "1015": 1,
+        "1016": 1,
+        "1017": 1,
+        "1020": 1,
+        "1021": 1,
+        "1024": 1,
+        "1028": 1,
+        "1029": 1,
+        "1032": 1,
+        "1043": 1,
+        "1051": 1,
+        "1090": 1,
+        "1098": 1,
+        "1106": 1,
+        "1113": 1,
+        "1121": 1,
+        "1129": 1,
+        "1134": 1,
+        "1142": 1,
+        "1150": 1,
+        "1155": 1,
+        "1163": 1
+      },
+      "unanswerable": false,
+      "notes": "典型口语场景",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_14",
+      "split": "test",
+      "type": "scene",
+      "query": "送给爱喝茶的长辈的礼盒",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "201": 2,
+        "203": 1,
+        "301": 2,
+        "1004": 1,
+        "1010": 1,
+        "1016": 1,
+        "1021": 1,
+        "1027": 1,
+        "1029": 1,
+        "1033": 1,
+        "1039": 1,
+        "1045": 1,
+        "1051": 1,
+        "1057": 1,
+        "1063": 1,
+        "1069": 1,
+        "1075": 1,
+        "1081": 1,
+        "1087": 1,
+        "1093": 1,
+        "1096": 1,
+        "1099": 1,
+        "1104": 1,
+        "1105": 1,
+        "1113": 1,
+        "1119": 1,
+        "1125": 1,
+        "1134": 1,
+        "1140": 1,
+        "1146": 1,
+        "1154": 1,
+        "1160": 1,
+        "1166": 1,
+        "1174": 1,
+        "1180": 1,
+        "1182": 1,
+        "1186": 1
+      },
+      "unanswerable": false,
+      "notes": "送礼场景",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_15",
+      "split": "test",
+      "type": "scene",
+      "query": "能放进通勤背包的茶杯",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "101": 2,
+        "103": 1,
+        "104": 2,
+        "105": 1,
+        "201": 1,
+        "301": 1,
+        "302": 1,
+        "1001": 1,
+        "1003": 1,
+        "1006": 1,
+        "1007": 1,
+        "1008": 1,
+        "1009": 1,
+        "1011": 1,
+        "1014": 1,
+        "1015": 1,
+        "1016": 1,
+        "1017": 1,
+        "1020": 1,
+        "1021": 1,
+        "1024": 1,
+        "1028": 1,
+        "1029": 1,
+        "1032": 1,
+        "1113": 1,
+        "1121": 1,
+        "1129": 1
+      },
+      "unanswerable": false,
+      "notes": "尺寸适配场景",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_16",
+      "split": "test",
+      "type": "scene",
+      "query": "滴水不漏的外出茶壶",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "103": 2
+      },
+      "unanswerable": false,
+      "notes": "描述语义词",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_17",
+      "split": "test",
+      "type": "scene",
+      "query": "双设备切换降噪耳机",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "401": 2,
+        "1110": 1,
+        "1118": 1,
+        "1126": 1
+      },
+      "unanswerable": false,
+      "notes": "描述特性词",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_18",
+      "split": "test",
+      "type": "scene",
+      "query": "高纯度鱼油软胶囊",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "202": 2
+      },
+      "unanswerable": false,
+      "notes": "保健品描述特征",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_19",
+      "split": "test",
+      "type": "scene",
+      "query": "出差登机便携个护",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "101": 1,
+        "1003": 1,
+        "1007": 1,
+        "1009": 1,
+        "1015": 1,
+        "1020": 1,
+        "1026": 1,
+        "1032": 1,
+        "1038": 1,
+        "1044": 1,
+        "1050": 1,
+        "1056": 1,
+        "1061": 1,
+        "1062": 1,
+        "1068": 1,
+        "1069": 1,
+        "1072": 1,
+        "1074": 1,
+        "1076": 1,
+        "1077": 1,
+        "1080": 1,
+        "1084": 1,
+        "1085": 1,
+        "1086": 1,
+        "1089": 1,
+        "1092": 1,
+        "1098": 1,
+        "1104": 1,
+        "1112": 1,
+        "1117": 1,
+        "1118": 1,
+        "1124": 1,
+        "1125": 1,
+        "1130": 1,
+        "1133": 1,
+        "1139": 1,
+        "1145": 1,
+        "1153": 1,
+        "1159": 1,
+        "1161": 1,
+        "1165": 1,
+        "1169": 1,
+        "1173": 1,
+        "1179": 1,
+        "1185": 1
+      },
+      "unanswerable": false,
+      "notes": "个护出行场景",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_20",
+      "split": "test",
+      "type": "scene",
+      "query": "不占空间的运动健身器材",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1039": 1,
+        "1047": 1,
+        "1134": 1,
+        "1135": 1,
+        "1137": 1,
+        "1139": 1,
+        "1140": 1,
+        "1142": 1,
+        "1143": 2,
+        "1144": 1,
+        "1145": 1,
+        "1147": 1,
+        "1150": 2
+      },
+      "unanswerable": false,
+      "notes": "运动场景",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_21",
+      "split": "test",
+      "type": "scene",
+      "query": "松烟蜜香传统工艺红茶",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "301": 2
+      },
+      "unanswerable": false,
+      "notes": "描述风味特征",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_22",
+      "split": "test",
+      "type": "scene",
+      "query": "清香鲜爽小袋分装新茶",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "302": 2
+      },
+      "unanswerable": false,
+      "notes": "描述特征",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_23",
+      "split": "test",
+      "type": "constraint",
+      "query": "找 160 元以内、有货的茶，不要保健品",
+      "expected_constraints": {
+        "max_price_cents": 16000,
+        "max_price_inclusive": true,
+        "in_stock_only": true,
+        "exclude_categories": [
+          "保健品"
+        ]
+      },
+      "relevant_grades": {
+        "101": 2,
+        "102": 2,
+        "1014": 2,
+        "1016": 2,
+        "1022": 1,
+        "1027": 2,
+        "1028": 2,
+        "1034": 2,
+        "1129": 2
+      },
+      "unanswerable": false,
+      "notes": "PM核心演示句",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_24",
+      "split": "test",
+      "type": "constraint",
+      "query": "排除保健品 草本茶多酚",
+      "expected_constraints": {
+        "exclude_categories": [
+          "保健品"
+        ]
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "排除保健品后#201必须消失",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_25",
+      "split": "test",
+      "type": "constraint",
+      "query": "不要保健品 送爱喝茶的长辈",
+      "expected_constraints": {
+        "exclude_categories": [
+          "保健品"
+        ]
+      },
+      "relevant_grades": {
+        "301": 2
+      },
+      "unanswerable": false,
+      "notes": "保留#301排除#201",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_26",
+      "split": "test",
+      "type": "constraint",
+      "query": "157.99元以内的草本茶多酚",
+      "expected_constraints": {
+        "max_price_cents": 15799,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "差1分钱排除#201",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_27",
+      "split": "test",
+      "type": "constraint",
+      "query": "200.01元以内的紫砂旅行茶具",
+      "expected_constraints": {
+        "max_price_cents": 20001,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {
+        "105": 2
+      },
+      "unanswerable": false,
+      "notes": "恰好命中200.01边界#105",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_28",
+      "split": "test",
+      "type": "constraint",
+      "query": "低于200元的保温杯",
+      "expected_constraints": {
+        "max_price_cents": 20000,
+        "max_price_inclusive": false
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "严格低于200.00排除#104",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_29",
+      "split": "test",
+      "type": "constraint",
+      "query": "有货的红茶礼盒",
+      "expected_constraints": {
+        "in_stock_only": true
+      },
+      "relevant_grades": {
+        "201": 1,
+        "301": 2,
+        "1004": 1,
+        "1016": 1,
+        "1021": 1,
+        "1027": 1,
+        "1029": 1,
+        "1033": 1,
+        "1039": 1,
+        "1045": 1,
+        "1051": 1,
+        "1057": 1,
+        "1063": 1,
+        "1069": 1,
+        "1075": 1,
+        "1081": 1,
+        "1087": 1,
+        "1093": 1,
+        "1096": 1,
+        "1099": 1,
+        "1104": 1,
+        "1105": 1,
+        "1113": 1,
+        "1119": 1,
+        "1125": 1,
+        "1134": 1,
+        "1146": 1,
+        "1154": 1,
+        "1166": 1,
+        "1174": 1,
+        "1182": 1,
+        "1186": 1
+      },
+      "unanswerable": false,
+      "notes": "有货茶礼",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_30",
+      "split": "test",
+      "type": "constraint",
+      "query": "100元以内的有货茶叶",
+      "expected_constraints": {
+        "max_price_cents": 10000,
+        "max_price_inclusive": true,
+        "in_stock_only": true
+      },
+      "relevant_grades": {
+        "102": 2,
+        "1022": 1,
+        "1027": 2,
+        "1028": 2,
+        "1034": 2,
+        "1129": 2
+      },
+      "unanswerable": false,
+      "notes": "100元内有货",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_31",
+      "split": "test",
+      "type": "constraint",
+      "query": "90元以内的瑜伽垫",
+      "expected_constraints": {
+        "max_price_cents": 9000,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {
+        "1147": 2
+      },
+      "unanswerable": false,
+      "notes": "价格过滤只留#1147",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_32",
+      "split": "test",
+      "type": "constraint",
+      "query": "100元以内的机械键盘",
+      "expected_constraints": {
+        "max_price_cents": 10000,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {
+        "1129": 2
+      },
+      "unanswerable": false,
+      "notes": "价格过滤只留#1129",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_33",
+      "split": "test",
+      "type": "constraint",
+      "query": "只要有货的茶具",
+      "expected_constraints": {
+        "in_stock_only": true
+      },
+      "relevant_grades": {
+        "102": 1,
+        "105": 2,
+        "1001": 2,
+        "1009": 2,
+        "1017": 2
+      },
+      "unanswerable": false,
+      "notes": "过滤掉缺货款",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_34",
+      "split": "test",
+      "type": "constraint",
+      "query": "排除数码 耳机",
+      "expected_constraints": {
+        "exclude_categories": [
+          "数码"
+        ]
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "排除数码后无耳机",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_35",
+      "split": "test",
+      "type": "category",
+      "query": "益生菌",
+      "expected_constraints": {
+        "category_ids": [
+          10990001
+        ]
+      },
+      "relevant_grades": {
+        "1174": 2,
+        "1182": 2
+      },
+      "unanswerable": false,
+      "notes": "保健品分类内检索",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_36",
+      "split": "test",
+      "type": "category",
+      "query": "奶瓶",
+      "expected_constraints": {
+        "category_ids": [
+          1011000
+        ]
+      },
+      "relevant_grades": {
+        "1054": 2,
+        "1062": 2,
+        "1070": 2
+      },
+      "unanswerable": false,
+      "notes": "母婴分类内检索",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_37",
+      "split": "test",
+      "type": "no_answer",
+      "query": "10 元以内的全新旗舰手机",
+      "expected_constraints": {
+        "max_price_cents": 1000,
+        "max_price_inclusive": true
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "无匹配空集测试",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_38",
+      "split": "test",
+      "type": "no_answer",
+      "query": "有货的西洋参枸杞元气礼盒",
+      "expected_constraints": {
+        "in_stock_only": true
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "#203零库存应无解",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_39",
+      "split": "test",
+      "type": "no_answer",
+      "query": "只要保健品但不要保健品",
+      "expected_constraints": {
+        "category_ids": [
+          10990001
+        ],
+        "exclude_categories": [
+          "保健品"
+        ]
+      },
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "类目冲突无解",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    },
+    {
+      "query_id": "test_40",
+      "split": "test",
+      "type": "no_answer",
+      "query": "量子纠缠时光机",
+      "expected_constraints": {},
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "目录外词无匹配",
+      "annotation_source": "machine_initial_draft_pending_human_review"
+    }
+  ]
+}

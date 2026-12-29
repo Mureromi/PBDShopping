@@ -1,553 +1,543 @@
 <template>
-  <div class="login-bg">
-    <div class="login-container">
-      <div class="login-header">
-        <div class="brand-logo">
-          <div class="logo-circle">拼</div>
-          <h1 class="brand-title">拼宝东商城</h1>
+  <div class="login-page">
+    <div class="login-shell">
+      <!-- 左侧品牌展示区（桌面端） -->
+      <section class="brand-panel" aria-label="平台介绍">
+        <div class="brand-top">
+          <BrandLogo size="lg" subtitle="现代智能电商平台" />
         </div>
-        <h2 class="welcome-text">欢迎回来！请登录您的账户</h2>
-      </div>
-      
-      <div class="login-card">
-        <form @submit.prevent="handleLogin">
-          <div class="form-group floating-input">
-            <input 
-              type="text" 
-              v-model="loginForm.username" 
-              required
-              placeholder=""
-              id="username"
-              class="input-with-icon"
-            >
-            <label for="username">用户名</label>
-            <i class="input-icon">👤</i>
+
+        <div class="brand-copy">
+          <h1>清晰选品，安心下单</h1>
+          <p>
+            汇集居家、美食、数码、个护等精选好物，支持快速分类筛选、实时库存查询与清晰的订单流程。
+          </p>
+          <ul class="feature-list">
+            <li>
+              <span class="feature-icon"><AppIcon name="search" :size="16" /></span>
+              <span>直观高效的商品检索与价格筛选</span>
+            </li>
+            <li>
+              <span class="feature-icon"><AppIcon name="check" :size="16" /></span>
+              <span>实时可售库存核验，规格参数透明标注</span>
+            </li>
+            <li>
+              <span class="feature-icon"><AppIcon name="shield" :size="16" /></span>
+              <span>严格的账号隔离与订单状态保护</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="brand-foot">
+          <router-link to="/products" class="guest-browse-link">
+            先浏览商城商品
+            <AppIcon name="arrow-right" :size="15" />
+          </router-link>
+        </div>
+      </section>
+
+      <!-- 右侧登录表单卡片 -->
+      <section class="form-panel">
+        <div class="mobile-brand">
+          <BrandLogo size="md" subtitle="现代智能电商平台" />
+        </div>
+
+        <div class="form-card">
+          <div class="form-header">
+            <h2>账号登录</h2>
+            <p class="form-subtitle">
+              {{ isLocalDemo ? '当前为本地演示环境，交易为模拟操作。' : '请使用已开通的拼宝东账号登录。' }}
+            </p>
           </div>
-          
-          <div class="form-group floating-input">
-            <input 
-              type="password" 
-              v-model="loginForm.password" 
-              required
-              placeholder=""
-              id="password"
-              class="input-with-icon"
+
+          <el-alert
+            v-if="errorMessage"
+            :title="errorMessage"
+            type="error"
+            show-icon
+            :closable="false"
+            class="form-alert"
+          />
+
+          <el-form
+            ref="formRef"
+            :model="form"
+            :rules="rules"
+            label-position="top"
+            size="large"
+            @submit.prevent="handleSubmit"
+          >
+            <el-form-item label="登录身份" prop="role">
+              <div class="role-tabs" role="radiogroup" aria-label="选择登录身份">
+                <button
+                  v-for="opt in roleOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="role-tab"
+                  :class="{ active: form.role === opt.value }"
+                  :aria-checked="form.role === opt.value"
+                  role="radio"
+                  @click="form.role = opt.value"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </el-form-item>
+
+            <el-form-item label="用户名" prop="username">
+              <el-input
+                v-model="form.username"
+                placeholder="请输入用户名"
+                autocomplete="username"
+                clearable
+                @keyup.enter="handleSubmit"
+              >
+                <template #prefix>
+                  <AppIcon name="user" :size="16" />
+                </template>
+              </el-input>
+            </el-form-item>
+
+            <el-form-item label="密码" prop="password">
+              <el-input
+                v-model="form.password"
+                :type="showPassword ? 'text' : 'password'"
+                placeholder="请输入密码"
+                autocomplete="current-password"
+                @keyup.enter="handleSubmit"
+              >
+                <template #prefix>
+                  <AppIcon name="lock" :size="16" />
+                </template>
+                <template #suffix>
+                  <button
+                    type="button"
+                    class="pwd-toggle"
+                    :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                    @click="showPassword = !showPassword"
+                  >
+                    <AppIcon :name="showPassword ? 'eye-off' : 'eye'" :size="16" />
+                  </button>
+                </template>
+              </el-input>
+            </el-form-item>
+
+            <el-button
+              type="primary"
+              native-type="submit"
+              class="submit-btn"
+              :loading="submitting"
+              :disabled="submitting"
             >
-            <label for="password">密码</label>
-            <i class="input-icon">🔒</i>
-          </div>
-          
-          <div class="form-group floating-input">
-            <select 
-              v-model="loginForm.role" 
-              required
-              id="role"
-              class="input-with-icon"
-            >
-              <option value="" disabled selected hidden></option>
-              <option value="customer">顾客</option>
-              <option value="merchant">商家</option>
-              <option value="admin">管理员</option>
-            </select>
-            <label for="role">身份</label>
-            <i class="input-icon">👑</i>
-          </div>
-          
-          <div class="remember-forgot">
-            <div class="remember-me">
-              <input type="checkbox" id="remember">
-              <label for="remember">记住我</label>
+              {{ submitting ? '登录中...' : '登录' }}
+            </el-button>
+          </el-form>
+
+          <!-- 仅本地演示模式显示从后端读取的非敏感演示账号提示 -->
+          <div v-if="isLocalDemo && demoAccounts.length > 0" class="demo-hint-box">
+            <div class="demo-hint-title">本地演示账号（点击填充用户名）</div>
+            <div class="demo-hint-list">
+              <button
+                v-for="acc in demoAccounts"
+                :key="`${acc.role}-${acc.username}`"
+                type="button"
+                class="demo-chip"
+                @click="fillDemoAccount(acc)"
+              >
+                {{ acc.username }}
+              </button>
             </div>
-            <a href="#" class="forgot-password" @click.prevent="showAlert">忘记密码?</a>
+            <p class="demo-hint-note">密码请查阅本地 README，前端不存储明文密码。</p>
           </div>
-          
-          <div class="button-group">
-            <button type="submit" class="login-btn">登录</button>
-            <button type="button" @click="goToRegister" class="register-btn">注册新账户</button>
-          </div>
-          
-          <div v-if="errorMessage" class="error-message">
-            <i class="error-icon">⚠️</i> {{ errorMessage }}
-          </div>
-        </form>
-        
-        <div class="social-login">
-          <p class="divider">或使用其他方式登录</p>
-          <div class="social-icons">
-            <button class="social-btn wechat" @click.prevent="showAlert">微</button>
-            <button class="social-btn qq" @click.prevent="showAlert">Q</button>
-            <button class="social-btn weibo" @click.prevent="showAlert">微</button>
+
+          <div class="form-footer">
+            <router-link to="/products" class="footer-link">
+              返回商城浏览
+            </router-link>
+            <span class="footer-note">暂未开放自助注册</span>
           </div>
         </div>
-      </div>
-      
-      <footer class="login-footer">
-        <p>© 2025 拼宝东商城 - 品质生活的最佳选择</p>
-        <div class="footer-links">
-          <a href="#" @click.prevent="showAlert">隐私政策</a> | <a href="#" @click.prevent="showAlert">使用条款</a> | <a href="#" @click.prevent="showAlert">帮助中心</a>
-        </div>
-      </footer>
+      </section>
     </div>
   </div>
 </template>
 
-<script>
-import authService from '../services/auth'
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
+import { fetchDemoAccountsV1 } from '@demo-accounts'
+import { extractApiError } from '@/api/client'
+import { IS_LOCAL_DEMO_MODE, isSafeInternalRedirect } from '@/utils/constants'
+import BrandLogo from '@/components/common/BrandLogo.vue'
+import AppIcon from '@/components/common/AppIcon.vue'
 
-export default {
-  data() {
-    return {
-      loginForm: {
-        username: '',
-        password: '',
-        role: 'customer'
-      },
-      errorMessage: ''
-    }
-  },
-  methods: {
-    async handleLogin() {
-      this.errorMessage = ''
-      
-      try {
-        console.log('发送登录请求:', this.loginForm)
-        const response = await authService.login(this.loginForm)
-        console.log('完整登录响应:', response)
-        
-        // 根据实际响应结构调整
-        const responseData = response.data || {}
-        
-        // 提取token - 直接位于响应顶层
-        const token = responseData.token
-        console.log('提取的token:', token)
-        
-        // 提取用户信息 - 位于user对象内
-        const userInfo = responseData.user || {}
-        
-        // 根据角色提取用户名
-        let username = ''
-        if (this.loginForm.role === 'merchant') {
-          username = userInfo.merchantName
-        } else {
-          // 其他角色处理（根据实际API调整）
-          username = userInfo.username || this.loginForm.username
-        }
-        console.log('提取的用户名:', username)
-        
-        // 使用登录时选择的角色
-        const role = this.loginForm.role
-        
-        // 调试输出
-        console.log('最终登录信息:', { token, username, role })
-        
-        if (!token) {
-          throw new Error('登录响应缺少token字段')
-        }
-        
-        // 存储认证信息
-        localStorage.setItem('token', token)
-        localStorage.setItem('username', username)
-        localStorage.setItem('role', role)
+const route = useRoute()
+const router = useRouter()
+const authStore = useAuthStore()
+const isLocalDemo = IS_LOCAL_DEMO_MODE
 
-        // 根据角色跳转到对应页面
-        switch (role) {
-          case 'merchant':
-            this.$router.push(`/business/${username}`)
-            break
-          case 'customer':
-            this.$router.push(`/buyer/${username}`)
-            break
-          case 'admin':
-            this.$router.push('/admin')
-            break
-          default:
-            console.warn('未知用户角色:', role)
-            this.$router.push('/')
-        }
-      } catch (error) {
-        console.error('登录错误详情:', error)
-        
-        let message = '登录失败，请稍后再试'
-        
-        if (error.response) {
-          // 服务器返回了错误响应
-          const status = error.response.status
-          const data = error.response.data || {}
-          
-          // 尝试从错误响应中获取更具体的消息
-          message = data.message || 
-                    data.error || 
-                    data.msg || 
-                    `服务器返回错误: ${status}`
-          
-          // 添加特定状态码的默认消息
-          if (status === 400) {
-            message = '请求参数错误: ' + message
-          } else if (status === 401) {
-            message = '认证失败: ' + message
-          } else if (status === 403) {
-            message = '无权限访问: ' + message
-          } else if (status === 404) {
-            message = 'API接口不存在: ' + message
-          } else if (status >= 500) {
-            message = '服务器错误: ' + message
-          }
-        } else if (error.request) {
-          // 请求已发送但无响应
-          message = '服务器无响应，请检查网络连接'
-        } else {
-          // 请求未发送或处理逻辑错误
-          message = error.message || '请求处理失败'
-        }
-        
-        this.errorMessage = message
-      }
-    },
-    goToRegister() {
-      this.$router.push('/register')
-    },
-    showAlert() {
-      alert('该服务暂未开放')
+const formRef = ref(null)
+const submitting = ref(false)
+const showPassword = ref(false)
+const errorMessage = ref('')
+const demoAccounts = ref([])
+
+const roleOptions = [
+  { value: 'customer', label: '买家' },
+  { value: 'admin', label: '管理员' },
+  { value: 'merchant', label: '商家' }
+]
+
+const form = reactive({
+  role: 'customer',
+  username: '',
+  password: ''
+})
+
+const rules = {
+  username: [{ required: true, whitespace: true, message: '请输入用户名', trigger: 'blur' }],
+  password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
+}
+
+function resolvePostLoginPath(role) {
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+  if (isSafeInternalRedirect(redirect) && !redirect.startsWith('/login')) {
+    if (redirect.startsWith('/admin') && role !== 'admin') {
+      return '/products'
     }
+    return redirect
+  }
+  if (role === 'admin') return '/admin'
+  return '/products'
+}
+
+function fillDemoAccount(acc) {
+  form.username = acc.username
+  form.role = acc.role
+  form.password = ''
+  errorMessage.value = ''
+}
+
+async function handleSubmit() {
+  if (submitting.value) return
+  errorMessage.value = ''
+  try {
+    await formRef.value?.validate()
+  } catch (_) {
+    return
+  }
+
+  submitting.value = true
+  try {
+    const user = await authStore.login({
+      username: form.username.trim(),
+      password: form.password,
+      role: form.role
+    })
+    form.password = ''
+    if (user.role === 'merchant') {
+      ElMessage.info('商家工作台将在后续版本开放，当前已为你跳转至商城前台。')
+    } else {
+      ElMessage.success(`欢迎回来，${user.username}`)
+    }
+    router.replace(resolvePostLoginPath(user.role)).catch(() => {})
+  } catch (err) {
+    const e = extractApiError(err, '登录失败，请检查用户名、密码和身份选择')
+    errorMessage.value = e.message
+  } finally {
+    submitting.value = false
   }
 }
+
+onMounted(async () => {
+  if (isLocalDemo) {
+    try {
+      const data = await fetchDemoAccountsV1()
+      if (data?.enabled && Array.isArray(data.accounts)) {
+        demoAccounts.value = data.accounts
+      }
+    } catch (_) {
+      demoAccounts.value = []
+    }
+  }
+})
 </script>
 
 <style scoped>
-/* 基础样式重置 */
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
-}
-
-.login-bg {
+.login-page {
   min-height: 100vh;
+  background: var(--pbd-bg);
   display: flex;
-  justify-content: center;
   align-items: center;
-  background: linear-gradient(135deg, #f5f7fa 0%, #e4e7eb 100%);
-  padding: 20px;
+  justify-content: center;
+  padding: 24px;
 }
 
-.login-container {
+.login-shell {
   width: 100%;
-  max-width: 480px;
-  background: #ffffff;
-  border-radius: 20px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.1);
+  max-width: 960px;
+  min-height: 540px;
+  background: var(--pbd-surface);
+  border: 1px solid var(--pbd-border);
+  border-radius: 16px;
   overflow: hidden;
-  position: relative;
-  z-index: 1;
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  box-shadow: var(--pbd-shadow-sm);
 }
 
-.login-header {
-  padding: 40px 30px 20px;
-  background: linear-gradient(to right, #e53935, #e35d5b);
-  text-align: center;
+.brand-panel {
   position: relative;
-}
-
-.brand-logo {
+  padding: 40px 36px;
+  background: #fdfafa;
+  border-right: 1px solid var(--pbd-border);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  margin-bottom: 20px;
+  justify-content: space-between;
+  gap: 32px;
 }
 
-.logo-circle {
-  width: 70px;
-  height: 70px;
-  background: white;
-  border-radius: 50%;
+.brand-panel::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: var(--pbd-brand);
+}
+
+.brand-copy h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--pbd-text);
+  line-height: 1.3;
+}
+
+.brand-copy > p {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--pbd-text-secondary);
+}
+
+.feature-list {
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
   display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.feature-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--pbd-text-secondary);
+}
+
+.feature-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--pbd-brand-soft);
+  color: var(--pbd-brand);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 32px;
-  font-weight: bold;
-  color: #e53935;
-  box-shadow: 0 8px 20px rgba(227, 65, 56, 0.3);
-  margin-bottom: 15px;
+  flex-shrink: 0;
 }
 
-.brand-title {
-  font-size: 28px;
-  color: white;
-  font-weight: bold;
-  letter-spacing: 1px;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-}
-
-.welcome-text {
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 16px;
-  font-weight: normal;
-  margin-top: 5px;
-}
-
-.login-card {
-  padding: 30px;
-}
-
-.form-group {
-  margin-bottom: 25px;
-  position: relative;
-}
-
-.input-with-icon {
-  position: relative;
-  width: 100%;
-  padding: 18px 20px 18px 50px;
-  font-size: 16px;
-  border: 1px solid #e0e0e0;
-  background-color: #fafafa;
-  transition: all 0.3s ease;
-  border-radius: 10px;
-  outline: none;
-}
-
-.input-with-icon:focus {
-  border-color: #e53935;
-  box-shadow: 0 0 0 2px rgba(229, 57, 53, 0.2);
-  background-color: white;
-}
-
-.input-icon {
-  position: absolute;
-  left: 16px;
-  top: 18px;
-  font-size: 18px;
-  z-index: 2;
-}
-
-.floating-input {
-  position: relative;
-}
-
-.floating-input label {
-  position: absolute;
-  left: 50px;
-  top: 18px;
-  color: #999;
-  font-size: 16px;
-  transition: all 0.3s ease;
-  pointer-events: none;
-  background: transparent;
-}
-
-.floating-input input:focus + label,
-.floating-input input:not(:placeholder-shown) + label,
-.floating-input select:focus + label,
-.floating-input select:not([value=""]) + label {
-  top: -8px;
-  left: 45px;
-  font-size: 12px;
-  color: #e53935;
-  background: white;
-  padding: 0 5px;
-  z-index: 3;
-}
-
-.remember-forgot {
-  display: flex;
-  justify-content: space-between;
+.guest-browse-link {
+  display: inline-flex;
   align-items: center;
-  margin-bottom: 25px;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pbd-brand);
 }
 
-.remember-me {
-  display: flex;
-  align-items: center;
-}
-
-.remember-me input {
-  margin-right: 8px;
-}
-
-.forgot-password {
-  color: #666;
-  text-decoration: none;
-  font-size: 14px;
-}
-
-.forgot-password:hover {
-  color: #e53935;
+.guest-browse-link:hover {
   text-decoration: underline;
 }
 
-.button-group {
+.form-panel {
+  padding: 40px 38px;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  justify-content: center;
+  background: var(--pbd-surface);
 }
 
-.login-btn, .register-btn {
-  padding: 15px;
-  font-size: 16px;
-  font-weight: 600;
+.mobile-brand {
+  display: none;
+  justify-content: center;
+  margin-bottom: 24px;
+}
+
+.form-card {
+  width: 100%;
+  max-width: 360px;
+  margin: 0 auto;
+}
+
+.form-header h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--pbd-text);
+}
+
+.form-subtitle {
+  margin: 6px 0 22px;
+  font-size: 13px;
+  color: var(--pbd-text-muted);
+}
+
+.form-alert {
+  margin-bottom: 16px;
+}
+
+.role-tabs {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--pbd-radius-md);
+  background: var(--pbd-surface-muted);
+}
+
+.role-tab {
   border: none;
-  border-radius: 10px;
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: var(--pbd-radius-sm);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--pbd-text-secondary);
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.login-btn {
-  background: linear-gradient(to right, #e53935, #e35d5b);
-  color: white;
-  box-shadow: 0 4px 15px rgba(229, 57, 53, 0.3);
+.role-tab.active {
+  background: var(--pbd-surface);
+  color: var(--pbd-brand);
+  box-shadow: var(--pbd-shadow-xs);
 }
 
-.login-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(229, 57, 53, 0.4);
+.pwd-toggle {
+  border: none;
+  background: transparent;
+  color: var(--pbd-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
 }
 
-.register-btn {
-  background-color: transparent;
-  color: #666;
-  border: 1px solid #ddd;
+.pwd-toggle:hover {
+  color: var(--pbd-text);
 }
 
-.register-btn:hover {
-  background-color: #f5f5f5;
-  border-color: #ccc;
+.submit-btn {
+  width: 100%;
+  height: 44px;
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: var(--pbd-radius-md);
 }
 
-.error-message {
+.demo-hint-box {
   margin-top: 20px;
   padding: 12px;
-  background-color: #ffebee;
-  color: #e53935;
-  border-radius: 8px;
+  border-radius: var(--pbd-radius-md);
+  background: var(--pbd-surface-subtle);
+  border: 1px dashed var(--pbd-border-strong);
+}
+
+.demo-hint-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pbd-text-secondary);
+  margin-bottom: 8px;
+}
+
+.demo-hint-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.demo-chip {
+  border: 1px solid var(--pbd-border-strong);
+  background: var(--pbd-surface);
+  color: var(--pbd-text-secondary);
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: var(--pbd-radius-pill);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.demo-chip:hover {
+  border-color: var(--pbd-brand);
+  color: var(--pbd-brand);
+}
+
+.demo-hint-note {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--pbd-text-muted);
+}
+
+.form-footer {
+  margin-top: 22px;
   display: flex;
   align-items: center;
-  animation: fadeIn 0.3s ease;
+  justify-content: space-between;
+  font-size: 12px;
 }
 
-.error-icon {
-  margin-right: 8px;
-  font-size: 18px;
+.footer-link {
+  color: var(--pbd-brand);
+  font-weight: 500;
 }
 
-.social-login {
-  margin-top: 30px;
-  text-align: center;
+.footer-note {
+  color: var(--pbd-text-subtle);
 }
 
-.divider {
-  color: #999;
-  position: relative;
-  margin-bottom: 25px;
-}
-
-.divider::before,
-.divider::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  width: 38%;
-  height: 1px;
-  background-color: #e0e0e0;
-}
-
-.divider::before {
-  left: 0;
-}
-
-.divider::after {
-  right: 0;
-}
-
-.social-icons {
-  display: flex;
-  justify-content: center;
-  gap: 20px;
-}
-
-.social-btn {
-  width: 45px;
-  height: 45px;
-  border-radius: 50%;
-  border: none;
-  font-size: 18px;
-  font-weight: bold;
-  color: white;
-  cursor: pointer;
-  transition: transform 0.3s ease;
-}
-
-.social-btn:hover {
-  transform: translateY(-3px);
-}
-
-.wechat {
-  background-color: #09bb07;
-}
-
-.qq {
-  background-color: #12b7f5;
-}
-
-.weibo {
-  background-color: #e6162d;
-}
-
-.login-footer {
-  padding: 20px 30px;
-  background-color: #f8f9fa;
-  border-top: 1px solid #e9ecef;
-  text-align: center;
-  color: #666;
-  font-size: 14px;
-}
-
-.footer-links {
-  margin-top: 8px;
-}
-
-.footer-links a {
-  color: #666;
-  text-decoration: none;
-  margin: 0 8px;
-}
-
-.footer-links a:hover {
-  color: #e53935;
-  text-decoration: underline;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(-10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@media (max-width: 500px) {
-  .login-container {
-    border-radius: 15px;
+@media (max-width: 768px) {
+  .login-page {
+    padding: 16px;
+    align-items: flex-start;
+    padding-top: 32px;
   }
-  
-  .login-header, .login-card {
-    padding: 25px 20px;
+
+  .login-shell {
+    grid-template-columns: 1fr;
+    min-height: auto;
+    border-radius: var(--pbd-radius-lg);
   }
-  
-  .logo-circle {
-    width: 60px;
-    height: 60px;
-    font-size: 28px;
+
+  .brand-panel {
+    display: none;
   }
-  
-  .brand-title {
-    font-size: 24px;
+
+  .mobile-brand {
+    display: flex;
   }
-  
-  .welcome-text {
-    font-size: 14px;
-  }
-  
-  .login-footer {
-    padding: 15px;
-    font-size: 13px;
+
+  .form-panel {
+    padding: 28px 20px;
   }
 }
 </style>

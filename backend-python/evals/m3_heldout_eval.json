@@ -1,0 +1,123 @@
+{
+  "note": "10 brand-new held-out queries not used during M2/M3 rule or tokenizer tuning (machine-checked)",
+  "passed": 9,
+  "total": 10,
+  "results": [
+    {
+      "id": "ho_01",
+      "query": "有货的 乌龙茶",
+      "unanswerable": false,
+      "passed": true,
+      "mode": "hybrid",
+      "total": 29,
+      "top5_ids": [
+        1024,
+        1032,
+        101,
+        1029,
+        301
+      ]
+    },
+    {
+      "id": "ho_02",
+      "query": "不要保健品 100元以内 咖啡罐",
+      "unanswerable": false,
+      "passed": false,
+      "mode": "hybrid",
+      "total": 1,
+      "top5_ids": [
+        1140
+      ]
+    },
+    {
+      "id": "ho_03",
+      "query": "超过500元且低于1000元的数码",
+      "unanswerable": false,
+      "passed": true,
+      "mode": "hybrid",
+      "total": 13,
+      "top5_ids": [
+        1117,
+        1114,
+        1128,
+        1124,
+        1116
+      ]
+    },
+    {
+      "id": "ho_04",
+      "query": "高于9999元的茶",
+      "unanswerable": true,
+      "passed": true,
+      "mode": "hybrid",
+      "total": 0,
+      "top5_ids": []
+    },
+    {
+      "id": "ho_05",
+      "query": "排除美食 碧螺春",
+      "unanswerable": true,
+      "passed": true,
+      "mode": "hybrid",
+      "total": 0,
+      "top5_ids": []
+    },
+    {
+      "id": "ho_06",
+      "query": "有货的 蓝牙音箱",
+      "unanswerable": false,
+      "passed": true,
+      "mode": "hybrid",
+      "total": 4,
+      "top5_ids": [
+        1117,
+        1125,
+        1118,
+        1126
+      ]
+    },
+    {
+      "id": "ho_07",
+      "query": "150元以内 瑜伽垫 有货",
+      "unanswerable": false,
+      "passed": true,
+      "mode": "hybrid",
+      "total": 1,
+      "top5_ids": [
+        1147
+      ]
+    },
+    {
+      "id": "ho_08",
+      "query": "低于50元的机械键盘",
+      "unanswerable": true,
+      "passed": true,
+      "mode": "hybrid",
+      "total": 0,
+      "top5_ids": []
+    },
+    {
+      "id": "ho_09",
+      "query": "护手霜 不要保健品",
+      "unanswerable": false,
+      "passed": true,
+      "mode": "hybrid",
+      "total": 4,
+      "top5_ids": [
+        1074,
+        1082,
+        1085,
+        1077
+      ]
+    },
+    {
+      "id": "ho_10",
+      "query": "仅看有货 量子计算机",
+      "unanswerable": true,
+      "passed": true,
+      "mode": "hybrid",
+      "total": 0,
+      "top5_ids": []
+    }
+  ]
+}

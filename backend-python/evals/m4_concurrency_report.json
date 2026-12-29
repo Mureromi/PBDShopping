@@ -1,0 +1,67 @@
+{
+  "note": "Executed on isolated temp SQLite DB (data/pbd_shopping.db untouched)",
+  "duplicate_idempotency_submit": {
+    "statuses": [
+      200,
+      200
+    ],
+    "order_ids": [
+      1,
+      1
+    ],
+    "idempotent_replays": [
+      false,
+      true
+    ],
+    "total_cents": 9380
+  },
+  "mock_pay_dedupe_and_anomaly": {
+    "first": {
+      "status": 200,
+      "order_status": "PAID",
+      "duplicate_event": false
+    },
+    "same_event_replay": {
+      "status": 200,
+      "duplicate_event": true
+    },
+    "diff_event_dup_success": {
+      "status": 200,
+      "anomaly_flag": "DUPLICATE_SUCCESS"
+    },
+    "product_1027_inventory": {
+      "initial_available": 23,
+      "final_available": 21,
+      "reserved": 0,
+      "sold": 2,
+      "conserved": true
+    }
+  },
+  "last_unit_oversell_race": {
+    "initial_available": 1,
+    "statuses": [
+      200,
+      409
+    ],
+    "codes": [
+      "OK",
+      "OUT_OF_STOCK"
+    ],
+    "product_101_inventory": {
+      "final_available": 0,
+      "reserved": 1,
+      "sold": 0,
+      "conserved": true
+    }
+  },
+  "db_totals": {
+    "orders_count": 2,
+    "order_items_count": 2
+  },
+  "reconcile_summary": {
+    "all_inventory_balanced": true,
+    "pending_orders_count": 1,
+    "paid_orders_count": 1,
+    "anomaly_events_count": 1
+  }
+}

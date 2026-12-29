@@ -1,0 +1,73 @@
+{
+  "note": "Isolated temp SQLite verification for M4 review fixes (no absolute local paths stored)",
+  "cross_merchant": {
+    "preview_AB": {
+      "can_submit": false,
+      "merchant_conflict": true,
+      "merchant_ids": [
+        1,
+        2
+      ]
+    },
+    "preview_BA": {
+      "can_submit": false,
+      "merchant_conflict": true,
+      "merchant_ids": [
+        1,
+        2
+      ]
+    },
+    "submit_AB": {
+      "status": 409,
+      "code": "CROSS_MERCHANT_CHECKOUT"
+    },
+    "submit_BA": {
+      "status": 409,
+      "code": "CROSS_MERCHANT_CHECKOUT"
+    },
+    "same_merchant_101_1027": {
+      "status": 200,
+      "merchant_id": 1,
+      "total_cents": 17590
+    }
+  },
+  "continuous_auto_close": {
+    "sweep_interval_seconds": 0.25,
+    "order_id": 2,
+    "expires_at": "2026-12-23T12:19:28.223377",
+    "closing_at": "2026-12-23T12:19:28.480540",
+    "final_status": "CLOSED_TIMEOUT",
+    "product_301": {
+      "initial": 40,
+      "available": 40,
+      "reserved": 0,
+      "sold": 0
+    }
+  },
+  "expired_unscanned_late_payment": {
+    "final_status": "CLOSED_TIMEOUT",
+    "anomaly_flag": "LATE_PAYMENT_AFTER_CLOSE",
+    "product_302": {
+      "initial": 18,
+      "available": 18,
+      "reserved": 0,
+      "sold": 0
+    }
+  },
+  "paid_then_sweep": {
+    "final_status": "PAID",
+    "product_104": {
+      "initial": 12,
+      "available": 11,
+      "reserved": 0,
+      "sold": 1
+    }
+  },
+  "reconcile": {
+    "all_inventory_balanced": true,
+    "pending_orders_count": 1,
+    "paid_orders_count": 1,
+    "cancelled_or_timeout_orders_count": 2,
+    "anomaly_events_count": 1
+  }
+}

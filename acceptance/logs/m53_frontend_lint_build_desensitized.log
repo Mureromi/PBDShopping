@@ -1,0 +1,80 @@
+npm notice run project@0.1.0 npx
+npm notice run 'vue-cli-service' lint --no-fix src/main.js src/router/index.js src/services/api.js src/views/Buyer/ProductList.vue src/views/Buyer/ProductDetail.vue src/views/Buyer/AiAssistantView.vue src/views/Buyer/DemoBuyerView.vue
+ DONE  No lint errors found!
+npm notice run project@0.1.0 build
+npm notice run vue-cli-service build
+All browser targets in the browserslist configuration have supported ES module.
+Therefore we don't build two separate bundles for differential loading.
+
+
+-  Building for production...
+ WARNING  Compiled with 3 warnings8:03:02 AM
+
+ warning  
+
+asset size limit: The following asset(s) exceed the recommended size limit (244 KiB).
+This can impact web performance.
+Assets: 
+  css/chunk-vendors.06cbc0e6.css (354 KiB)
+  js/chunk-vendors.b0c28201.js (1.26 MiB)
+
+ warning  
+
+entrypoint size limit: The following entrypoint(s) combined asset size exceeds the recommended limit (244 KiB). This can impact web performance.
+Entrypoints:
+  app (1.62 MiB)
+      css/chunk-vendors.06cbc0e6.css
+      js/chunk-vendors.b0c28201.js
+      css/app.a2f091a2.css
+      js/app.487392d1.js
+
+
+ warning  
+
+webpack performance recommendations: 
+The runtime is part of the initial chunk of app. It describes every other chunk, so a change anywhere in the build rewrites these assets and clients download them again.
+Set 'optimization.runtimeChunk' to emit the runtime as its own chunk.
+For more info visit https://webpack.js.org/configuration/optimization/#optimizationruntimechunk
+
+  File                                   Size              Gzipped
+
+  dist/js/chunk-vendors.b0c28201.js      1287.01 KiB       410.20 KiB
+  dist/js/85.a74be070.js                 21.92 KiB         7.49 KiB
+  dist/js/app.487392d1.js                14.29 KiB         5.79 KiB
+  dist/js/790.4dd925f9.js                13.64 KiB         4.86 KiB
+  dist/js/264.5136a83a.js                12.80 KiB         5.03 KiB
+  dist/js/135.456105bb.js                12.27 KiB         4.15 KiB
+  dist/js/816.c8ac88cd.js                12.15 KiB         4.38 KiB
+  dist/js/208.e25b5e58.js                9.26 KiB          3.58 KiB
+  dist/js/332.73408b7c.js                8.21 KiB          3.11 KiB
+  dist/js/253.596bcc91.js                7.38 KiB          2.80 KiB
+  dist/js/123.7fa86f45.js                5.25 KiB          1.95 KiB
+  dist/js/15.e9801498.js                 4.28 KiB          2.06 KiB
+  dist/js/552.170707b2.js                3.53 KiB          1.44 KiB
+  dist/js/570.a3000c77.js                3.09 KiB          1.44 KiB
+  dist/js/922.7429bc28.js                2.01 KiB          1.05 KiB
+  dist/css/chunk-vendors.06cbc0e6.css    354.36 KiB        47.82 KiB
+  dist/css/790.0003392d.css              9.75 KiB          2.24 KiB
+  dist/css/85.652d3a36.css               6.84 KiB          1.66 KiB
+  dist/css/253.150d0747.css              6.79 KiB          1.75 KiB
+  dist/css/app.a2f091a2.css              5.40 KiB          1.48 KiB
+  dist/css/552.8bfa6447.css              4.86 KiB          1.29 KiB
+  dist/css/570.5edce20a.css              4.61 KiB          1.31 KiB
+  dist/css/123.2ca06e22.css              4.12 KiB          1.13 KiB
+  dist/css/922.6ae3697b.css              3.53 KiB          1.11 KiB
+  dist/css/264.8d34ba64.css              1.63 KiB          0.64 KiB
+  dist/css/332.aeb15c5f.css              1.34 KiB          0.49 KiB
+  dist/css/135.1943af89.css              1.07 KiB          0.44 KiB
+  dist/css/208.8eb69155.css              1.01 KiB          0.40 KiB
+  dist/css/816.4ac3fc05.css              0.91 KiB          0.40 KiB
+  dist/css/15.90ac41c0.css               0.71 KiB          0.32 KiB
+
+  Images and other types of assets omitted.
+  Build at: 2026-12-24T08:03:03.052Z - Hash: 237bfdeb0f0e52f9 - Time: 37591ms
+
+ DONE  Build complete. The dist directory is ready to be deployed.
+ INFO  Check out deployment instructions at https://cli.vuejs.org/guide/deployment.html
+       
+DIST_JS_COUNT: 15
+  CHUNK_HIT: dist/js/264.5136a83a.js ['/demo/']
+  CHUNK_HIT: dist/js/85.a74be070.js ['/demo/']

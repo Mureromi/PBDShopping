@@ -1,0 +1,81 @@
+/* 拼宝东商城 — 统一设计令牌 */
+:root {
+  /* 品牌红白体系（克制、现代电商质感） */
+  --pbd-brand: #d92b24;
+  --pbd-brand-hover: #b91c1c;
+  --pbd-brand-active: #991b1b;
+  --pbd-brand-soft: #fdf2f2;
+  --pbd-brand-border: #f5c6c4;
+
+  /* 表面与中性色 */
+  --pbd-bg: #f5f6f7;
+  --pbd-surface: #ffffff;
+  --pbd-surface-subtle: #fafafb;
+  --pbd-surface-muted: #f0f2f5;
+  --pbd-border: #e8eaee;
+  --pbd-border-strong: #d5d9e0;
+
+  /* 文字阶梯 */
+  --pbd-text: #1d1e20;
+  --pbd-text-secondary: #4b5563;
+  --pbd-text-muted: #6b7280;
+  --pbd-text-subtle: #9ca3af;
+
+  /* 语义状态色 */
+  --pbd-success: #15803d;
+  --pbd-success-soft: #f0fdf4;
+  --pbd-success-border: #bbf7d0;
+  --pbd-warning: #b45309;
+  --pbd-warning-soft: #fffbeb;
+  --pbd-warning-border: #fde68a;
+  --pbd-danger: #dc2626;
+  --pbd-danger-soft: #fef2f2;
+  --pbd-danger-border: #fecaca;
+  --pbd-info: #1d4ed8;
+  --pbd-info-soft: #eff6ff;
+  --pbd-info-border: #bfdbfe;
+
+  /* 排版 */
+  --pbd-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --pbd-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* 间距与尺寸 */
+  --pbd-container-max: 1200px;
+  --pbd-space-1: 4px;
+  --pbd-space-2: 8px;
+  --pbd-space-3: 12px;
+  --pbd-space-4: 16px;
+  --pbd-space-5: 20px;
+  --pbd-space-6: 24px;
+  --pbd-space-8: 32px;
+  --pbd-space-10: 40px;
+
+  /* 圆角与阴影（细边框优先，克制阴影） */
+  --pbd-radius-sm: 6px;
+  --pbd-radius-md: 8px;
+  --pbd-radius-lg: 12px;
+  --pbd-radius-pill: 999px;
+  --pbd-shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --pbd-shadow-sm: 0 4px 12px rgba(17, 24, 39, 0.06);
+  --pbd-shadow-md: 0 10px 28px rgba(17, 24, 39, 0.08);
+
+  /* 层级 */
+  --pbd-z-sticky: 40;
+  --pbd-z-bottom-nav: 50;
+  --pbd-z-drawer: 80;
+
+  /* 覆写 Element Plus 主色 */
+  --el-color-primary: var(--pbd-brand);
+  --el-color-primary-light-3: #e45e59;
+  --el-color-primary-light-5: #ec8a86;
+  --el-color-primary-light-7: #f3b5b3;
+  --el-color-primary-light-8: #f7cecc;
+  --el-color-primary-light-9: var(--pbd-brand-soft);
+  --el-color-primary-dark-2: var(--pbd-brand-hover);
+  --el-border-radius-base: var(--pbd-radius-sm);
+  --el-text-color-primary: var(--pbd-text);
+  --el-border-color: var(--pbd-border-strong);
+  --el-border-color-light: var(--pbd-border);
+  --el-bg-color-page: var(--pbd-bg);
+}

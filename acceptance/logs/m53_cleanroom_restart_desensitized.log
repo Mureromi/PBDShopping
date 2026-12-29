@@ -1,0 +1,42 @@
+=== STOP_1 (rc=0) ===
+[PBD-Local] 正在停止 前端服务 (PID 382598)...
+[PBD-Local] 前端服务 已停止。
+[PBD-Local] 正在停止 后端服务 (PID 376252)...
+[PBD-Local] 后端服务 已停止。
+
+=== START_2 (rc=0) ===
+[PBD-Local] 检查前置工具...
+[PBD-Local] 环境版本: Python 3.12.16 | uv 0.13.9 (x86_64-unknown-linux-gnu) | node v22.23.5 | npm 12.2.2
+[PBD-Local] 使用 SQLite 数据库: <CLEANROOM>
+[PBD-Local] 等待后端就绪（最多 60s）...
+[PBD-Local] 等待前端就绪（最多 90s）...
+
+==========================================================
+  拼宝东智能商城（M5.3 本地 SQLite 演示版）已启动！
+----------------------------------------------------------
+  商品首页:   http://127.0.0.1:8095/demo/products
+  智能导购:   http://127.0.0.1:8095/demo/assistant
+  后端健康:   http://127.0.0.1:8015/health
+  接口文档:   http://127.0.0.1:8015/docs
+  数据库文件: <CLEANROOM>
+  运行日志:   <CLEANROOM> | <CLEANROOM>
+  停止命令:   ./start.sh stop
+==========================================================
+  提示：演示账号密码见项目根目录 README.md（仅限本地模拟支付）。
+
+=== VERIFY_DB_AFTER_RESTART (rc=0) ===
+SCHEMA_VERIFY: PASS
+  db_file: pbd_shopping.db
+  alembic_version: e03c5d8a2b14 (expected e03c5d8a2b14)
+  tables: 21
+  counts: {'productcategory': 10, 'product': 200, 'inventory': 200, 'merchant': 3, 'customer': 2, 'policy_chunk': 4}
+  inventory.sold: True
+  orders.OrderNo: True
+  orders.OrderNo UNIQUE indexes: ['ix_orders_OrderNo', 'sqlite_autoindex_orders_1']
+  idempotency_key.request_payload_json: True
+
+=== STOP_2 (rc=0) ===
+[PBD-Local] 正在停止 前端服务 (PID 405395)...
+[PBD-Local] 前端服务 已停止。
+[PBD-Local] 正在停止 后端服务 (PID 405372)...
+[PBD-Local] 后端服务 已停止。
