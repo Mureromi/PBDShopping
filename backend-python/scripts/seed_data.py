@@ -17,11 +17,22 @@ from app.models.entities import (
     Customer,
     Inventory,
     Merchant,
+    MerchantProfile,
     PolicyChunk,
     Product,
     ProductCategory,
     ProductImage,
+    ProductSku,
     ProductSpec,
+    User,
+    UserAddress,
+    UserRole,
+)
+from app.modules.catalog.spec_utils import (
+    build_spec_dimensions,
+    canonical_spec_fingerprint,
+    format_spec_combination,
+    normalize_spec_combination,
 )
 
 SEED = 2026
@@ -545,6 +556,8 @@ async def _seed_with_existing_engine() -> dict[str, int]:
         if db.get_bind().dialect.name == "postgresql":
             await _sync_postgres_sequences(db)
 
+    await sync_p12_v2_data_if_needed()
+
     async with session_factory() as db:
         counts = {
             "categories": int((await db.execute(select(func.count(ProductCategory.category_id)))).scalar_one()),
@@ -557,10 +570,320 @@ async def _seed_with_existing_engine() -> dict[str, int]:
             "specs": int((await db.execute(select(func.count(ProductSpec.spec_id)))).scalar_one()),
             "merchants": int((await db.execute(select(func.count(Merchant.merchant_id)))).scalar_one()),
             "customers": int((await db.execute(select(func.count(Customer.customer_id)))).scalar_one()),
+            "users": int((await db.execute(select(func.count(User.user_id)))).scalar_one()),
+            "skus": int((await db.execute(select(func.count(ProductSku.sku_id)))).scalar_one()),
         }
         counts["missing_image_products"] = counts["products"] - counts["images"]
 
     return counts
+
+
+# Curated multi-SKU variants (SUM(sku.available) strictly equals inventory.available;
+# default SKU price_cents strictly equals product.Price).
+CURATED_MULTI_SKUS: dict[int, list[dict]] = {
+    101: [
+        {"code": "SKU-000101-BLK-350", "spec": {"颜色": "曜石黑", "容量": "350mL"}, "price_cents": 12900, "available": 10, "is_default": True},
+        {"code": "SKU-000101-WHT-350", "spec": {"颜色": "霜雪白", "容量": "350mL"}, "price_cents": 12900, "available": 10, "is_default": False},
+        {"code": "SKU-000101-BLK-500", "spec": {"颜色": "曜石黑", "容量": "500mL"}, "price_cents": 14900, "available": 5, "is_default": False},
+    ],
+    104: [
+        {"code": "SKU-000104-BLK-420", "spec": {"颜色": "曜石黑", "容量": "420mL"}, "price_cents": 20000, "available": 7, "is_default": True},
+        {"code": "SKU-000104-SLV-420", "spec": {"颜色": "雾灰银", "容量": "420mL"}, "price_cents": 20000, "available": 5, "is_default": False},
+    ],
+    105: [
+        {"code": "SKU-000105-STD", "spec": {"规格": "一壶三杯标准装", "礼盒": "便携布包"}, "price_cents": 20001, "available": 5, "is_default": True},
+        {"code": "SKU-000105-GIFT", "spec": {"规格": "一壶四杯礼盒装", "礼盒": "礼盒装"}, "price_cents": 23900, "available": 3, "is_default": False},
+    ],
+    301: [
+        {"code": "SKU-000301-250G", "spec": {"净含量": "250g", "包装": "双罐礼盒装"}, "price_cents": 16800, "available": 25, "is_default": True},
+        {"code": "SKU-000301-500G", "spec": {"净含量": "500g", "包装": "尊享大礼盒"}, "price_cents": 29800, "available": 15, "is_default": False},
+    ],
+    401: [
+        {"code": "SKU-000401-GRY", "spec": {"颜色": "深空灰", "版本": "标准降噪版"}, "price_cents": 89990, "available": 8, "is_default": True},
+        {"code": "SKU-000401-WHT", "spec": {"颜色": "云母白", "版本": "标准降噪版"}, "price_cents": 89990, "available": 6, "is_default": False},
+    ],
+}
+
+DEMO_MERCHANT_META: dict[int, dict[str, str]] = {
+    1: {
+        "slug": "pbd-tea-living",
+        "desc": "拼宝东自营茶具、保温杯与东方生活好物旗舰店。",
+        "phone": "400-800-0101",
+    },
+    2: {
+        "slug": "pbd-selected-wellness",
+        "desc": "严选居家日用、营养保健与送礼精选合作店铺。",
+        "phone": "400-800-0102",
+    },
+    3: {
+        "slug": "pbd-digital-sport",
+        "desc": "数码音频外设、快充配件与轻量户外运动体验店。",
+        "phone": "400-800-0103",
+    },
+}
+
+
+async def sync_p12_v2_data_if_needed() -> dict[str, int]:
+    """Idempotently sync unified users/roles/addresses/merchant_profiles and curated SPU/SKU data.
+
+    Safe to call on both brand-new databases and P1.1 databases upgraded to P1.2.
+    Never overwrites existing user addresses or custom merchant/SKU edits.
+    """
+    session_factory = get_session_factory()
+    stats = {"users_created": 0, "addresses_created": 0, "skus_created": 0, "spus_updated": 0}
+    async with session_factory() as db, db.begin():
+        # 1. Ensure unified users + roles for legacy customers, merchants, admins
+        async def _ensure_user_for(
+            *,
+            username: str,
+            password_hash: str,
+            display_name: str,
+            role_code: str,
+            phone: str | None = None,
+            avatar_url: str | None = None,
+            legacy_customer_id: int | None = None,
+            legacy_merchant_id: int | None = None,
+            legacy_admin_id: int | None = None,
+        ) -> User:
+            u: User | None = None
+            if legacy_customer_id is not None:
+                u = (
+                    await db.execute(select(User).where(User.legacy_customer_id == legacy_customer_id))
+                ).scalar_one_or_none()
+            elif legacy_merchant_id is not None:
+                u = (
+                    await db.execute(select(User).where(User.legacy_merchant_id == legacy_merchant_id))
+                ).scalar_one_or_none()
+            elif legacy_admin_id is not None:
+                u = (
+                    await db.execute(select(User).where(User.legacy_admin_id == legacy_admin_id))
+                ).scalar_one_or_none()
+            if u is None:
+                taken = (
+                    await db.execute(select(User).where(User.username == username))
+                ).scalar_one_or_none()
+                safe_name = username if taken is None else f"{username}_{role_code}"
+                u = User(
+                    username=safe_name,
+                    password_hash=password_hash,
+                    display_name=display_name,
+                    phone=phone,
+                    avatar_url=avatar_url,
+                    status="ACTIVE",
+                    legacy_customer_id=legacy_customer_id,
+                    legacy_merchant_id=legacy_merchant_id,
+                    legacy_admin_id=legacy_admin_id,
+                )
+                db.add(u)
+                await db.flush()
+                stats["users_created"] += 1
+            has_role = (
+                await db.execute(
+                    select(UserRole).where(UserRole.user_id == u.user_id, UserRole.role_code == role_code)
+                )
+            ).scalar_one_or_none()
+            if has_role is None:
+                db.add(UserRole(user_id=u.user_id, role_code=role_code))
+                await db.flush()
+            return u
+
+        buyer_users: dict[int, User] = {}
+        for cust in (await db.execute(select(Customer).order_by(Customer.customer_id.asc()))).scalars().all():
+            u = await _ensure_user_for(
+                username=cust.customer_name,
+                password_hash=cust.password,
+                display_name=cust.customer_name,
+                role_code="customer",
+                phone=cust.phone_number,
+                avatar_url=cust.head_picture,
+                legacy_customer_id=cust.customer_id,
+            )
+            buyer_users[int(cust.customer_id)] = u
+
+        for merch in (await db.execute(select(Merchant).order_by(Merchant.merchant_id.asc()))).scalars().all():
+            u = await _ensure_user_for(
+                username=merch.merchant_name,
+                password_hash=merch.password,
+                display_name=merch.merchant_name,
+                role_code="merchant",
+                phone=merch.phone_number,
+                avatar_url=merch.head_picture,
+                legacy_merchant_id=merch.merchant_id,
+            )
+            mp = await db.get(MerchantProfile, merch.merchant_id)
+            meta = DEMO_MERCHANT_META.get(int(merch.merchant_id), {})
+            if mp is None:
+                db.add(
+                    MerchantProfile(
+                        merchant_id=merch.merchant_id,
+                        owner_user_id=u.user_id,
+                        store_name=merch.merchant_name,
+                        store_slug=meta.get("slug", f"merchant-{merch.merchant_id}"),
+                        status="ACTIVE",
+                        contact_phone=merch.phone_number or meta.get("phone"),
+                        business_address=merch.merchant_address,
+                        description=meta.get("desc", ""),
+                        rating=Decimal("4.90"),
+                    )
+                )
+            elif not mp.description and meta.get("desc"):
+                mp.store_slug = meta.get("slug", mp.store_slug)
+                mp.contact_phone = mp.contact_phone or meta.get("phone")
+                mp.description = meta["desc"]
+
+        for adm in (await db.execute(select(Admin).order_by(Admin.admin_id.asc()))).scalars().all():
+            await _ensure_user_for(
+                username=adm.admin_name,
+                password_hash=adm.password,
+                display_name=adm.admin_name,
+                role_code="admin",
+                legacy_admin_id=adm.admin_id,
+            )
+
+        await db.flush()
+
+        # 2. Seed structured demo addresses only when a demo buyer has zero addresses
+        demo_addr_specs: dict[int, list[dict]] = {
+            1: [
+                {
+                    "recipient_name": "演示买家张三",
+                    "phone": "13800138001",
+                    "province": "上海市",
+                    "city": "上海市",
+                    "district": "浦东新区",
+                    "detail_address": "世纪大道 100 号演示大厦 18 楼",
+                    "postal_code": "200120",
+                    "label": "公司",
+                    "is_default": True,
+                },
+                {
+                    "recipient_name": "演示买家张三",
+                    "phone": "13800138001",
+                    "province": "浙江省",
+                    "city": "杭州市",
+                    "district": "西湖区",
+                    "detail_address": "文三路 88 号合成公寓 3 栋 501",
+                    "postal_code": "310012",
+                    "label": "家",
+                    "is_default": False,
+                },
+            ],
+            2: [
+                {
+                    "recipient_name": "演示买家李四",
+                    "phone": "13800138002",
+                    "province": "北京市",
+                    "city": "北京市",
+                    "district": "海淀区",
+                    "detail_address": "中关村南大街 1 号测试园 B 座",
+                    "postal_code": "100081",
+                    "label": "默认",
+                    "is_default": True,
+                }
+            ],
+        }
+        for cid, addr_list in demo_addr_specs.items():
+            u = buyer_users.get(cid)
+            if u is None:
+                continue
+            existing_addr_cnt = int(
+                (await db.execute(select(func.count(UserAddress.address_id)).where(UserAddress.user_id == u.user_id))).scalar_one()
+            )
+            if existing_addr_cnt == 0:
+                for addr in addr_list:
+                    db.add(UserAddress(user_id=u.user_id, **addr))
+                    stats["addresses_created"] += 1
+
+        # 3. Ensure SPU metadata & SKU rows for every product (curated multi-SKU for anchor products)
+        prods = list((await db.execute(select(Product).order_by(Product.product_id.asc()))).scalars().all())
+        inv_map = {
+            int(inv.product_id): inv
+            for inv in (await db.execute(select(Inventory))).scalars().all()
+        }
+        for prod in prods:
+            pid = int(prod.product_id)
+            if not prod.spu_code:
+                prod.spu_code = f"SPU-{pid:06d}"
+                stats["spus_updated"] += 1
+            if not prod.brand:
+                prod.brand = "拼宝东严选" if prod.merchant_id == 1 else ("严选合作品牌" if prod.merchant_id == 2 else "极客优选")
+
+            existing_skus = list(
+                (await db.execute(select(ProductSku).where(ProductSku.product_id == pid).order_by(ProductSku.sku_id.asc()))).scalars().all()
+            )
+            inv = inv_map.get(pid)
+            inv_avail = int(inv.available) if inv else 0
+            inv_resv = int(inv.reserved) if inv else 0
+            inv_sold = int(inv.sold) if inv else 0
+
+            curated = CURATED_MULTI_SKUS.get(pid)
+            if curated is not None:
+                # Replace auto-backfilled single default SKU only if no real multi-SKU customization or order activity exists yet
+                only_backfill_def = (
+                    len(existing_skus) == 1
+                    and existing_skus[0].sku_code == f"SKU-{pid:06d}-DEF"
+                    and existing_skus[0].reserved == 0
+                    and existing_skus[0].sold == 0
+                    and inv_resv == 0
+                    and inv_sold == 0
+                    and inv_avail == sum(int(x["available"]) for x in curated)
+                )
+                if len(existing_skus) == 0 or only_backfill_def:
+                    if only_backfill_def:
+                        await db.execute(delete(ProductSku).where(ProductSku.sku_id == existing_skus[0].sku_id))
+                        await db.flush()
+                    for spec_def in curated:
+                        norm_spec = normalize_spec_combination(spec_def["spec"])
+                        fp = canonical_spec_fingerprint(norm_spec)
+                        label = format_spec_combination(norm_spec)
+                        db.add(
+                            ProductSku(
+                                product_id=pid,
+                                sku_code=spec_def["code"],
+                                sku_name=f"{prod.product_name}（{label}）"[:255],
+                                spec_combination=norm_spec,
+                                spec_fingerprint=fp,
+                                price_cents=int(spec_def["price_cents"]),
+                                available=int(spec_def["available"]),
+                                reserved=0,
+                                sold=0,
+                                is_default=bool(spec_def["is_default"]),
+                                is_active=bool(prod.is_active),
+                                version=1,
+                            )
+                        )
+                        stats["skus_created"] += 1
+                    prod.spec_dimensions = build_spec_dimensions([x["spec"] for x in curated])
+                    continue
+
+            if len(existing_skus) == 0:
+                norm_spec = normalize_spec_combination({"规格": "默认规格"})
+                fp = canonical_spec_fingerprint(norm_spec)
+                db.add(
+                    ProductSku(
+                        product_id=pid,
+                        sku_code=f"SKU-{pid:06d}-DEF",
+                        sku_name=f"{prod.product_name}（默认规格）"[:255],
+                        spec_combination=norm_spec,
+                        spec_fingerprint=fp,
+                        price_cents=int(prod.price),
+                        available=inv_avail,
+                        reserved=inv_resv,
+                        sold=inv_sold,
+                        is_default=True,
+                        is_active=bool(prod.is_active),
+                        version=1,
+                    )
+                )
+                prod.spec_dimensions = build_spec_dimensions([norm_spec])
+                stats["skus_created"] += 1
+            elif prod.spec_dimensions is None:
+                prod.spec_dimensions = build_spec_dimensions([s.spec_combination for s in existing_skus])
+
+        if db.get_bind().dialect.name == "postgresql":
+            await _sync_postgres_sequences(db)
+
+    return stats
 
 
 _PG_SERIAL_TABLES: tuple[tuple[str, str], ...] = (
@@ -571,20 +894,26 @@ _PG_SERIAL_TABLES: tuple[tuple[str, str], ...] = (
     ("product", "ProductID"),
     ("productimage", "ProductImageID"),
     ("product_spec", "spec_id"),
+    ("users", "user_id"),
+    ("user_roles", "id"),
+    ("user_addresses", "address_id"),
+    ("product_skus", "sku_id"),
 )
 
 
 async def _sync_postgres_sequences(db) -> None:
-    """Synchronize PostgreSQL serial sequences after explicit-PK demo seeding."""
+    """Synchronize PostgreSQL serial sequences after explicit-PK or backfill seeding."""
     for table_name, pk_col in _PG_SERIAL_TABLES:
-        await db.execute(
-            text(
-                f'SELECT setval('
-                f"pg_get_serial_sequence('{table_name}', '{pk_col}'), "
-                f'COALESCE((SELECT MAX("{pk_col}") FROM "{table_name}"), 1), '
-                f'true)'
+        cnt = int((await db.execute(text(f'SELECT COUNT(*) FROM "{table_name}"'))).scalar_one())
+        if cnt > 0:
+            await db.execute(
+                text(
+                    f"SELECT setval("
+                    f"pg_get_serial_sequence('{table_name}', '{pk_col}'), "
+                    f'(SELECT MAX("{pk_col}") FROM "{table_name}"), '
+                    f"true)"
+                )
             )
-        )
 
 
 if __name__ == "__main__":

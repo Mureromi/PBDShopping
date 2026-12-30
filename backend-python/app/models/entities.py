@@ -5,6 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -24,6 +26,8 @@ from app.core.database import Base
 # Store all monetary amounts as integer cents (1 yuan = 100 cents),
 # converted strictly with Decimal ROUND_HALF_UP at application boundaries.
 MoneyCol = Integer
+# Use native JSONB on PostgreSQL (supports GIN indexes and @> containment) and JSON on SQLite.
+JsonBCol = JSON().with_variant(JSONB(), "postgresql")
 
 
 class Admin(Base):
@@ -99,6 +103,11 @@ class Product(Base):
     product_name: Mapped[str] = mapped_column("ProductName", String(255), nullable=False)
     description: Mapped[str] = mapped_column("Description", String(1000), nullable=False, default="")
     price: Mapped[int] = mapped_column("Price", MoneyCol, nullable=False)
+    spu_code: Mapped[str | None] = mapped_column("spu_code", String(64), nullable=True, unique=True)
+    brand: Mapped[str | None] = mapped_column("brand", String(100), nullable=True, index=True)
+    spec_dimensions: Mapped[dict[str, list[str]] | None] = mapped_column(
+        "spec_dimensions", JsonBCol, nullable=True
+    )
     is_active: Mapped[bool] = mapped_column("IsActive", Boolean, nullable=False, default=True)
     version: Mapped[int] = mapped_column("Version", Integer, nullable=False, default=1)
     added_at: Mapped[datetime] = mapped_column("AddedAt", DateTime, server_default=func.now())
@@ -114,6 +123,9 @@ class Product(Base):
         back_populates="product", lazy="selectin", uselist=False, cascade="all, delete-orphan"
     )
     specs: Mapped[list[ProductSpec]] = relationship(
+        back_populates="product", lazy="selectin", cascade="all, delete-orphan"
+    )
+    skus: Mapped[list[ProductSku]] = relationship(
         back_populates="product", lazy="selectin", cascade="all, delete-orphan"
     )
 
@@ -188,7 +200,7 @@ class PolicyChunk(Base):
 class CartItem(Base):
     __tablename__ = "cartitem"
     __table_args__ = (
-        UniqueConstraint("CustomerID", "ProductID", name="idx_cart_product"),
+        UniqueConstraint("CustomerID", "ProductID", "cart_sku_key", name="uq_cart_customer_product_sku"),
         CheckConstraint('"Quantity" > 0', name="cartitem_chk_1"),
     )
 
@@ -198,6 +210,12 @@ class CartItem(Base):
     )
     product_id: Mapped[int] = mapped_column(
         "ProductID", ForeignKey("product.ProductID"), nullable=False, index=True
+    )
+    sku_id: Mapped[int | None] = mapped_column(
+        "sku_id", ForeignKey("product_skus.sku_id"), nullable=True, index=True
+    )
+    cart_sku_key: Mapped[int] = mapped_column(
+        "cart_sku_key", Integer, nullable=False, default=0, server_default="0"
     )
     quantity: Mapped[int] = mapped_column("Quantity", Integer, nullable=False, default=1)
     selected_options: Mapped[str | None] = mapped_column("SelectedOptions", String(255), nullable=True)
@@ -236,6 +254,14 @@ class Order(Base):
     )
     total_price: Mapped[int] = mapped_column("TotalPrice", MoneyCol, nullable=False)
     status: Mapped[str] = mapped_column("Status", String(32), nullable=False, default="PENDING")
+    shipping_address_id: Mapped[int | None] = mapped_column(
+        "shipping_address_id",
+        ForeignKey("user_addresses.address_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    shipping_address_snapshot: Mapped[dict[str, object] | None] = mapped_column(
+        "shipping_address_snapshot", JsonBCol, nullable=True
+    )
     expires_at: Mapped[datetime | None] = mapped_column("ExpiresAt", DateTime, nullable=True)
     closing_at: Mapped[datetime | None] = mapped_column("ClosingAt", DateTime, nullable=True)
     closed_reason: Mapped[str | None] = mapped_column("ClosedReason", String(128), nullable=True)
@@ -265,6 +291,12 @@ class OrderItem(Base):
     )
     product_id: Mapped[int] = mapped_column(
         "ProductID", ForeignKey("product.ProductID"), nullable=False, index=True
+    )
+    sku_id: Mapped[int | None] = mapped_column(
+        "sku_id", ForeignKey("product_skus.sku_id"), nullable=True, index=True
+    )
+    sku_spec_snapshot: Mapped[dict[str, str] | None] = mapped_column(
+        "sku_spec_snapshot", JsonBCol, nullable=True
     )
     product_name_snapshot: Mapped[str | None] = mapped_column(
         "ProductNameSnapshot", String(255), nullable=True
@@ -424,6 +456,9 @@ class CartConfirmation(Base):
     customer_id: Mapped[int] = mapped_column(ForeignKey("customer.CustomerID"), nullable=False, index=True)
     session_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("product.ProductID"), nullable=False)
+    sku_id: Mapped[int | None] = mapped_column(
+        "sku_id", ForeignKey("product_skus.sku_id"), nullable=True, index=True
+    )
     product_name_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
     selected_options: Mapped[str | None] = mapped_column(String(255), nullable=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -449,3 +484,160 @@ class AssistantSessionState(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
     )
+
+
+# ---------------------------------------------------------------------------
+# P1.2 Normalized Identity, Address, Merchant Profile & SPU/SKU Models
+# ---------------------------------------------------------------------------
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ACTIVE', 'DISABLED', 'LOCKED')",
+            name="ck_users_status_valid",
+        ),
+    )
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(100), nullable=False, unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(160), nullable=True, unique=True)
+    phone: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
+    avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ACTIVE")
+    legacy_customer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("customer.CustomerID"), nullable=True, unique=True
+    )
+    legacy_merchant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("merchant.MerchantID"), nullable=True, unique=True
+    )
+    legacy_admin_id: Mapped[int | None] = mapped_column(
+        ForeignKey("admin.AdminID"), nullable=True, unique=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    roles: Mapped[list[UserRole]] = relationship(
+        back_populates="user", lazy="selectin", cascade="all, delete-orphan"
+    )
+    addresses: Mapped[list[UserAddress]] = relationship(
+        back_populates="user", lazy="selectin", cascade="all, delete-orphan"
+    )
+
+
+class UserRole(Base):
+    __tablename__ = "user_roles"
+    __table_args__ = (
+        CheckConstraint(
+            "role_code IN ('customer', 'merchant', 'admin')",
+            name="ck_user_roles_code_valid",
+        ),
+        UniqueConstraint("user_id", "role_code", name="uq_user_roles_user_role"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+    user: Mapped[User] = relationship(back_populates="roles")
+
+
+class UserAddress(Base):
+    __tablename__ = "user_addresses"
+
+    address_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    recipient_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    phone: Mapped[str] = mapped_column(String(30), nullable=False)
+    province: Mapped[str] = mapped_column(String(64), nullable=False)
+    city: Mapped[str] = mapped_column(String(64), nullable=False)
+    district: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    detail_address: Mapped[str] = mapped_column(String(255), nullable=False)
+    postal_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    label: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped[User] = relationship(back_populates="addresses")
+
+
+class MerchantProfile(Base):
+    __tablename__ = "merchant_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING', 'ACTIVE', 'SUSPENDED')",
+            name="ck_merchant_profiles_status_valid",
+        ),
+        CheckConstraint(
+            "rating >= 0 AND rating <= 5",
+            name="ck_merchant_profiles_rating_range",
+        ),
+    )
+
+    merchant_id: Mapped[int] = mapped_column(
+        ForeignKey("merchant.MerchantID", ondelete="CASCADE"), primary_key=True
+    )
+    owner_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.user_id"), nullable=False, unique=True, index=True
+    )
+    store_name: Mapped[str] = mapped_column(String(160), nullable=False, unique=True)
+    store_slug: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ACTIVE")
+    contact_phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    business_address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    description: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    rating: Mapped[Decimal] = mapped_column(
+        Numeric(3, 2, asdecimal=True), nullable=False, default=Decimal("5.00")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ProductSku(Base):
+    __tablename__ = "product_skus"
+    __table_args__ = (
+        CheckConstraint("price_cents >= 0", name="ck_product_skus_price_non_neg"),
+        CheckConstraint("available >= 0", name="ck_product_skus_available_non_neg"),
+        CheckConstraint("reserved >= 0", name="ck_product_skus_reserved_non_neg"),
+        CheckConstraint("sold >= 0", name="ck_product_skus_sold_non_neg"),
+        CheckConstraint("version >= 1", name="ck_product_skus_version_pos"),
+        UniqueConstraint("product_id", "spec_fingerprint", name="uq_product_sku_spec_fp"),
+        Index("idx_product_skus_product_active", "product_id", "is_active", "price_cents"),
+    )
+
+    sku_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("product.ProductID", ondelete="CASCADE"), nullable=False, index=True
+    )
+    sku_code: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    sku_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    spec_combination: Mapped[dict[str, str]] = mapped_column(JsonBCol, nullable=False)
+    spec_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    price_cents: Mapped[int] = mapped_column(MoneyCol, nullable=False)
+    available: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reserved: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sold: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    product: Mapped[Product] = relationship(back_populates="skus")

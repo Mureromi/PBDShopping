@@ -24,13 +24,15 @@ from app.modules.assistant.router import router as assistant_v1_router
 from app.modules.auth.router import router as auth_v1_router
 from app.modules.cart.router import router as cart_v1_router
 from app.modules.catalog.router import compat_router as catalog_compat_router
+from app.modules.catalog.router import merchant_catalog_router
 from app.modules.catalog.router import v1_router as catalog_v1_router
 from app.modules.search.bm25_index import warmup_tokenizer
 from app.modules.search.router import router as search_v1_router
 from app.modules.search.service import search_engine
 from app.modules.trade.router import router as trade_v1_router
 from app.modules.trade.service import close_expired_orders
-from scripts.seed_data import seed_if_empty, seed_policies_if_empty
+from app.modules.users.router import router as users_v1_router
+from scripts.seed_data import seed_if_empty, seed_policies_if_empty, sync_p12_v2_data_if_needed
 
 logger = get_logger(__name__)
 
@@ -86,6 +88,9 @@ async def lifespan(_app: FastAPI):
         pol_inserted = await seed_policies_if_empty()
         if pol_inserted:
             logger.info("auto_seed_policies_done", count=pol_inserted)
+        p12_stats = await sync_p12_v2_data_if_needed()
+        if any(v > 0 for v in p12_stats.values()):
+            logger.info("auto_sync_p12_done", stats=p12_stats)
 
     # Close any orders left PENDING past their persisted expires_at while service was down.
     try:
@@ -149,8 +154,8 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
-        version="2.0.0-p1.1",
-        description="拼宝东智能商城 FastAPI 后端 v2（P1.1：PostgreSQL 16 + pgvector + asyncpg + Docker Compose + Alembic 迁移体系，保留 SQLite 兼容回退）",
+        version="2.0.0-p1.2",
+        description="拼宝东智能商城 FastAPI 后端 v2（P1.2：统一用户/角色/地址/商家与 JSONB SPU/SKU 规范化，兼容 v1 接口与 SQLite 回退）",
         lifespan=lifespan,
     )
 
@@ -158,7 +163,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
         expose_headers=["X-Trace-Id"],
     )
@@ -194,7 +199,7 @@ def create_app() -> FastAPI:
         return {
             "status": "ok",
             "service": settings.app_name,
-            "version": f"2.0.0-p1.1-{settings.db_dialect}",
+            "version": f"2.0.0-p1.2-{settings.db_dialect}",
             "trace_id": trace_id_var.get(),
         }
 
@@ -218,8 +223,10 @@ def create_app() -> FastAPI:
 
     app.include_router(catalog_compat_router)
     app.include_router(catalog_v1_router)
+    app.include_router(merchant_catalog_router)
     app.include_router(search_v1_router)
     app.include_router(auth_v1_router)
+    app.include_router(users_v1_router)
     app.include_router(cart_v1_router)
     app.include_router(assistant_v1_router)
     app.include_router(trade_v1_router)

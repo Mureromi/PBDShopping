@@ -16,13 +16,14 @@ from app.core.exceptions import AppError, ForbiddenError, NotFoundError
 from app.core.logging import trace_id_var
 from app.core.money import cents_to_yuan_str
 from app.core.security import sha256_hex
-from app.models.entities import CartConfirmation, CartItem, Merchant, Product
+from app.models.entities import CartConfirmation, CartItem, Merchant, Product, ProductSku
 from app.modules.cart.schemas import (
     CartConfirmPreviewOut,
     CartConfirmResultOut,
     CartItemOut,
     CartSummaryOut,
 )
+from app.modules.catalog.spec_utils import format_spec_combination
 
 CONFIRM_TTL_SECONDS = 600  # 10 minutes
 # Serialize confirmation writes within each event loop to avoid spurious SQLITE_BUSY errors
@@ -66,8 +67,11 @@ def _compute_fingerprint(
     quantity: int,
     quoted_price_cents: int,
     selected_options: str | None,
+    sku_id: int | None = None,
 ) -> str:
     raw = f"{customer_id}|{session_id or ''}|{product_id}|{quantity}|{quoted_price_cents}|{selected_options or ''}"
+    if sku_id is not None:
+        raw = f"{raw}|sku:{int(sku_id)}"
     return sha256_hex(raw)
 
 
@@ -125,6 +129,14 @@ async def get_enriched_cart(db: AsyncSession, customer_id: int) -> CartSummaryOu
         ).all()
         merchants = {int(mid): str(mname) for mid, mname in m_rows}
 
+    sku_ids = list({int(r.sku_id) for r in rows if r.sku_id is not None})
+    skus: dict[int, ProductSku] = {}
+    if sku_ids:
+        s_rows = (
+            await db.execute(select(ProductSku).where(ProductSku.sku_id.in_(sku_ids)))
+        ).scalars().all()
+        skus = {int(s.sku_id): s for s in s_rows}
+
     items: list[CartItemOut] = []
     subtotal_cents = 0
     total_qty = 0
@@ -136,6 +148,7 @@ async def get_enriched_cart(db: AsyncSession, customer_id: int) -> CartSummaryOu
                 CartItemOut(
                     cart_item_id=row.cart_item_id,
                     product_id=row.product_id,
+                    sku_id=row.sku_id,
                     name=f"商品 #{row.product_id}（已移除）",
                     unit_price="0.00",
                     unit_price_cents=0,
@@ -146,19 +159,33 @@ async def get_enriched_cart(db: AsyncSession, customer_id: int) -> CartSummaryOu
                     in_stock=False,
                     is_active=False,
                     selected_options=row.selected_options,
+                    item_token=row.item_token,
                     warning="商品已下架或不存在",
                 )
             )
             continue
 
-        available = prod.inventory.available if prod.inventory else 0
-        line_cents = int(prod.price) * int(row.quantity)
+        sku = skus.get(int(row.sku_id)) if row.sku_id is not None else None
+        if row.sku_id is not None and sku is not None:
+            unit_price_cents = int(sku.price_cents)
+            available = int(sku.available)
+            eff_active = bool(prod.is_active) and bool(sku.is_active)
+            sku_code = sku.sku_code
+            sku_specs = dict(sku.spec_combination or {})
+        else:
+            unit_price_cents = int(prod.price)
+            available = prod.inventory.available if prod.inventory else 0
+            eff_active = bool(prod.is_active) and (row.sku_id is None)
+            sku_code = None
+            sku_specs = None
+
+        line_cents = unit_price_cents * int(row.quantity)
         subtotal_cents += line_cents
         total_qty += int(row.quantity)
 
         warning: str | None = None
-        if not prod.is_active:
-            warning = "商品已下架"
+        if not eff_active:
+            warning = "商品或规格已下架"
         elif available <= 0:
             warning = "暂时缺货"
         elif row.quantity > available:
@@ -169,19 +196,22 @@ async def get_enriched_cart(db: AsyncSession, customer_id: int) -> CartSummaryOu
             CartItemOut(
                 cart_item_id=row.cart_item_id,
                 product_id=prod.product_id,
+                sku_id=int(row.sku_id) if row.sku_id is not None else None,
+                sku_code=sku_code,
+                spec_combination=sku_specs,
                 name=prod.product_name,
                 category_id=prod.category_id,
                 category_name=prod.category.category_name if prod.category else None,
                 merchant_id=prod.merchant_id,
                 merchant_name=merchants.get(prod.merchant_id),
-                unit_price=cents_to_yuan_str(prod.price),
-                unit_price_cents=int(prod.price),
+                unit_price=cents_to_yuan_str(unit_price_cents),
+                unit_price_cents=unit_price_cents,
                 quantity=int(row.quantity),
                 line_total=cents_to_yuan_str(line_cents),
                 line_total_cents=line_cents,
                 available=available,
-                in_stock=bool(prod.is_active) and available > 0,
-                is_active=bool(prod.is_active),
+                in_stock=eff_active and available > 0,
+                is_active=eff_active,
                 images=images,
                 selected_options=row.selected_options,
                 item_token=row.item_token,
@@ -213,7 +243,17 @@ async def update_cart_item_quantity(
             message="该商品已下架，无法修改数量",
             status_code=status.HTTP_409_CONFLICT,
         )
-    available = prod.inventory.available if prod.inventory else 0
+    if item.sku_id is not None:
+        sku = await db.get(ProductSku, int(item.sku_id))
+        if sku is None or not sku.is_active or int(sku.product_id) != int(prod.product_id):
+            raise AppError(
+                code="PRODUCT_DELISTED",
+                message="该规格已下架，无法修改数量",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        available = int(sku.available)
+    else:
+        available = prod.inventory.available if prod.inventory else 0
     if available < quantity:
         raise AppError(
             code="OUT_OF_STOCK",
@@ -244,6 +284,7 @@ async def create_cart_confirmation_preview(
     customer_id: int,
     product_id: int,
     quantity: int,
+    sku_id: int | None = None,
     session_id: str | None = None,
     selected_options: str | None = None,
     ttl_seconds: int = CONFIRM_TTL_SECONDS,
@@ -263,11 +304,34 @@ async def create_cart_confirmation_preview(
             message="商品不存在或已下架，无法生成加购预览",
             status_code=status.HTTP_404_NOT_FOUND,
         )
-    available = prod.inventory.available if prod.inventory else 0
+
+    sku: ProductSku | None = None
+    if sku_id is not None:
+        sku = await db.get(ProductSku, int(sku_id))
+        if sku is None or int(sku.product_id) != int(prod.product_id) or not sku.is_active:
+            raise AppError(
+                code="SKU_UNAVAILABLE",
+                message="所选规格不存在、不属于该商品或已下架",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        available = int(sku.available)
+        price_cents = int(sku.price_cents)
+        default_opt = format_spec_combination(sku.spec_combination)
+        cart_sku_key = int(sku.sku_id)
+    else:
+        available = prod.inventory.available if prod.inventory else 0
+        price_cents = int(prod.price)
+        default_opt = "默认规格"
+        cart_sku_key = 0
+
     existing = (
         await db.execute(
             select(CartItem).where(
-                and_(CartItem.customer_id == customer_id, CartItem.product_id == product_id)
+                and_(
+                    CartItem.customer_id == customer_id,
+                    CartItem.product_id == product_id,
+                    CartItem.cart_sku_key == cart_sku_key,
+                )
             )
         )
     ).scalar_one_or_none()
@@ -279,7 +343,7 @@ async def create_cart_confirmation_preview(
             code="OUT_OF_STOCK",
             message=f"「{prod.product_name}」当前暂时缺货（可售库存 0），无法生成加购预览",
             status_code=status.HTTP_409_CONFLICT,
-            details={"available": 0, "product_id": product_id},
+            details={"available": 0, "product_id": product_id, "sku_id": sku_id},
         )
     if projected_qty > available:
         raise AppError(
@@ -299,8 +363,7 @@ async def create_cart_confirmation_preview(
     token = f"ccf_{secrets.token_urlsafe(24)}"
     now = _utc_now_naive()
     expires_at = now + timedelta(seconds=ttl_seconds)
-    opts = (selected_options or "默认规格").strip() or "默认规格"
-    price_cents = int(prod.price)
+    opts = (selected_options or default_opt).strip() or default_opt
     fp = _compute_fingerprint(
         customer_id=customer_id,
         session_id=session_id,
@@ -308,6 +371,7 @@ async def create_cart_confirmation_preview(
         quantity=quantity,
         quoted_price_cents=price_cents,
         selected_options=opts,
+        sku_id=sku_id,
     )
 
     conf = CartConfirmation(
@@ -315,6 +379,7 @@ async def create_cart_confirmation_preview(
         customer_id=customer_id,
         session_id=session_id,
         product_id=prod.product_id,
+        sku_id=int(sku.sku_id) if sku is not None else None,
         product_name_snapshot=prod.product_name,
         selected_options=opts,
         quantity=quantity,
@@ -331,6 +396,7 @@ async def create_cart_confirmation_preview(
         confirmation_token=token,
         status="PENDING",
         product_id=prod.product_id,
+        sku_id=int(sku.sku_id) if sku is not None else None,
         product_name=prod.product_name,
         selected_options=opts,
         quantity=quantity,
@@ -380,25 +446,40 @@ async def list_pending_confirmations(
         int(pid): (str(pname), int(avail or 0)) for pid, pname, avail in prod_rows
     }
 
+    sku_ids = sorted({int(conf.sku_id) for conf in rows if conf.sku_id is not None})
+    sku_avail_map: dict[int, int] = {}
+    if sku_ids:
+        sku_rows = (
+            await db.execute(
+                select(ProductSku.sku_id, ProductSku.available).where(ProductSku.sku_id.in_(sku_ids))
+            )
+        ).all()
+        sku_avail_map = {int(sid): int(savail or 0) for sid, savail in sku_rows}
+
     cart_rows = (
         await db.execute(
-            select(CartItem.product_id, CartItem.quantity).where(
+            select(CartItem.product_id, CartItem.cart_sku_key, CartItem.quantity).where(
                 and_(CartItem.customer_id == customer_id, CartItem.product_id.in_(pids))
             )
         )
     ).all()
-    cart_qty_map: dict[int, int] = {int(pid): int(qty) for pid, qty in cart_rows}
+    cart_qty_map: dict[tuple[int, int], int] = {
+        (int(pid), int(skey)): int(qty) for pid, skey, qty in cart_rows
+    }
 
     out: list[CartConfirmPreviewOut] = []
     for conf in rows:
-        pname, avail = prod_map.get(int(conf.product_id), (f"#{conf.product_id}", 0))
-        curr_qty = cart_qty_map.get(int(conf.product_id), 0)
+        pname, prod_avail = prod_map.get(int(conf.product_id), (f"#{conf.product_id}", 0))
+        conf_sku_id = int(conf.sku_id) if conf.sku_id is not None else None
+        avail = sku_avail_map.get(conf_sku_id, 0) if conf_sku_id is not None else prod_avail
+        curr_qty = cart_qty_map.get((int(conf.product_id), conf_sku_id or 0), 0)
         line_cents = int(conf.quoted_price) * int(conf.quantity)
         out.append(
             CartConfirmPreviewOut(
                 confirmation_token=conf.token,
                 status=conf.status,
                 product_id=conf.product_id,
+                sku_id=conf_sku_id,
                 product_name=conf.product_name_snapshot or pname,
                 selected_options=conf.selected_options or "默认规格",
                 quantity=conf.quantity,
@@ -443,6 +524,8 @@ async def confirm_cart_addition(
             raise ForbiddenError("当前会话与加购预览不一致，请重新生成预览")
 
         now = _utc_now_naive()
+        conf_sku_id = int(conf.sku_id) if conf.sku_id is not None else None
+        conf_sku_key = conf_sku_id if conf_sku_id is not None else 0
 
         # Verify request fingerprint integrity if present
         if conf.request_fingerprint:
@@ -453,6 +536,7 @@ async def confirm_cart_addition(
                 quantity=conf.quantity,
                 quoted_price_cents=int(conf.quoted_price),
                 selected_options=conf.selected_options,
+                sku_id=conf_sku_id,
             )
             if conf.request_fingerprint != expected_fp:
                 raise AppError(
@@ -469,11 +553,18 @@ async def confirm_cart_addition(
                         and_(
                             CartItem.customer_id == customer_id,
                             CartItem.product_id == conf.product_id,
+                            CartItem.cart_sku_key == conf_sku_key,
                         )
                     )
                 )
             ).scalar_one_or_none()
             prod = await _load_product_live(db, conf.product_id)
+            sku = await db.get(ProductSku, conf_sku_id) if conf_sku_id is not None else None
+            live_price_cents = (
+                int(sku.price_cents)
+                if sku is not None
+                else (int(prod.price) if prod else int(conf.quoted_price))
+            )
             cart = await get_enriched_cart(db, customer_id)
             return CartConfirmResultOut(
                 status="CONSUMED",
@@ -483,10 +574,11 @@ async def confirm_cart_addition(
                 reason_code="ALREADY_CONFIRMED",
                 message="该加购预览已确认过，未重复加入购物车",
                 product_id=conf.product_id,
+                sku_id=conf_sku_id,
                 quantity_requested=conf.quantity,
                 quantity_added=0,
                 final_quantity=int(existing.quantity) if existing else 0,
-                unit_price=cents_to_yuan_str(prod.price) if prod else cents_to_yuan_str(conf.quoted_price),
+                unit_price=cents_to_yuan_str(live_price_cents),
                 quoted_price=cents_to_yuan_str(conf.quoted_price),
                 cart_item_id=existing.cart_item_id if existing else conf.cart_item_id,
                 cart=cart,
@@ -540,17 +632,26 @@ async def confirm_cart_addition(
                 await db.execute(select(CartConfirmation).where(CartConfirmation.token == token))
             ).scalar_one_or_none()
             if fresh_conf and fresh_conf.status == "CONSUMED":
+                f_sku_id = int(fresh_conf.sku_id) if fresh_conf.sku_id is not None else None
+                f_sku_key = f_sku_id if f_sku_id is not None else 0
                 existing = (
                     await db.execute(
                         select(CartItem).where(
                             and_(
                                 CartItem.customer_id == customer_id,
                                 CartItem.product_id == fresh_conf.product_id,
+                                CartItem.cart_sku_key == f_sku_key,
                             )
                         )
                     )
                 ).scalar_one_or_none()
                 prod = await _load_product_live(db, fresh_conf.product_id)
+                sku = await db.get(ProductSku, f_sku_id) if f_sku_id is not None else None
+                live_price_cents = (
+                    int(sku.price_cents)
+                    if sku is not None
+                    else (int(prod.price) if prod else int(fresh_conf.quoted_price))
+                )
                 cart = await get_enriched_cart(db, customer_id)
                 return CartConfirmResultOut(
                     status="CONSUMED",
@@ -560,10 +661,11 @@ async def confirm_cart_addition(
                     reason_code="ALREADY_CONFIRMED",
                     message="该加购预览已确认过，未重复加入购物车",
                     product_id=fresh_conf.product_id,
+                    sku_id=f_sku_id,
                     quantity_requested=fresh_conf.quantity,
                     quantity_added=0,
                     final_quantity=int(existing.quantity) if existing else 0,
-                    unit_price=cents_to_yuan_str(prod.price) if prod else cents_to_yuan_str(fresh_conf.quoted_price),
+                    unit_price=cents_to_yuan_str(live_price_cents),
                     quoted_price=cents_to_yuan_str(fresh_conf.quoted_price),
                     cart_item_id=existing.cart_item_id if existing else fresh_conf.cart_item_id,
                     cart=cart,
@@ -576,7 +678,7 @@ async def confirm_cart_addition(
                 details={"fresh_preview_required": True},
             )
 
-        # Re-verify live SQLite product state, integer-cents price, and stock inside the same transaction!
+        # Re-verify live product/SKU state, integer-cents price, and stock inside the same transaction!
         prod = await _load_product_live(db, conf.product_id)
         if prod is None or not prod.is_active:
             await db.execute(
@@ -592,9 +694,31 @@ async def confirm_cart_addition(
                 details={"fresh_preview_required": True, "reason_code": "DELISTED"},
             )
 
-        if int(prod.price) != int(conf.quoted_price):
+        sku: ProductSku | None = None
+        if conf_sku_id is not None:
+            sku = await db.get(ProductSku, conf_sku_id)
+            if sku is None or not sku.is_active or int(sku.product_id) != int(prod.product_id):
+                await db.execute(
+                    update(CartConfirmation)
+                    .where(CartConfirmation.confirmation_id == conf.confirmation_id)
+                    .values(status="REJECTED", reason_code="DELISTED", consumed_at=None)
+                )
+                await db.commit()
+                raise AppError(
+                    code="PRODUCT_DELISTED",
+                    message="所选规格已下架或不存在，请重新选购",
+                    status_code=status.HTTP_409_CONFLICT,
+                    details={"fresh_preview_required": True, "reason_code": "DELISTED"},
+                )
+            live_price_cents = int(sku.price_cents)
+            available = int(sku.available)
+        else:
+            live_price_cents = int(prod.price)
+            available = prod.inventory.available if prod.inventory else 0
+
+        if live_price_cents != int(conf.quoted_price):
             old_p = cents_to_yuan_str(conf.quoted_price)
-            new_p = cents_to_yuan_str(prod.price)
+            new_p = cents_to_yuan_str(live_price_cents)
             await db.execute(
                 update(CartConfirmation)
                 .where(CartConfirmation.confirmation_id == conf.confirmation_id)
@@ -614,14 +738,17 @@ async def confirm_cart_addition(
             )
 
         cart_item_stmt = select(CartItem).where(
-            and_(CartItem.customer_id == customer_id, CartItem.product_id == conf.product_id)
+            and_(
+                CartItem.customer_id == customer_id,
+                CartItem.product_id == conf.product_id,
+                CartItem.cart_sku_key == conf_sku_key,
+            )
         )
         if db.get_bind().dialect.name != "sqlite":
             cart_item_stmt = cart_item_stmt.with_for_update()
         existing = (await db.execute(cart_item_stmt)).scalar_one_or_none()
         curr_qty = int(existing.quantity) if existing else 0
         final_qty = curr_qty + int(conf.quantity)
-        available = prod.inventory.available if prod.inventory else 0
 
         if available < final_qty:
             await db.execute(
@@ -653,6 +780,8 @@ async def confirm_cart_addition(
                     cart_item = CartItem(
                         customer_id=customer_id,
                         product_id=conf.product_id,
+                        sku_id=conf_sku_id,
+                        cart_sku_key=conf_sku_key,
                         quantity=final_qty,
                         selected_options=conf.selected_options,
                     )
@@ -664,12 +793,17 @@ async def confirm_cart_addition(
                 is_cart_dup = any(
                     k in raw_err for k in ("unique constraint", "duplicate key", "duplicate entry")
                 ) and any(
-                    tok in raw_err for tok in ("idx_cart_product", "cartitem.customerid")
+                    tok in raw_err
+                    for tok in ("idx_cart_product", "uq_cart_customer_product_sku", "cartitem.customerid")
                 )
                 if not is_cart_dup:
                     raise
                 raced_stmt = select(CartItem).where(
-                    and_(CartItem.customer_id == customer_id, CartItem.product_id == conf.product_id)
+                    and_(
+                        CartItem.customer_id == customer_id,
+                        CartItem.product_id == conf.product_id,
+                        CartItem.cart_sku_key == conf_sku_key,
+                    )
                 )
                 if db.get_bind().dialect.name != "sqlite":
                     raced_stmt = raced_stmt.with_for_update()
@@ -727,10 +861,11 @@ async def confirm_cart_addition(
             fresh_preview_required=False,
             message=f"已将「{prod.product_name}」×{conf.quantity} 加入购物车（当前共 {final_qty} 件）",
             product_id=conf.product_id,
+            sku_id=conf_sku_id,
             quantity_requested=conf.quantity,
             quantity_added=conf.quantity,
             final_quantity=final_qty,
-            unit_price=cents_to_yuan_str(prod.price),
+            unit_price=cents_to_yuan_str(live_price_cents),
             quoted_price=cents_to_yuan_str(conf.quoted_price),
             cart_item_id=cart_item_id,
             cart=cart,
@@ -767,12 +902,18 @@ async def cancel_cart_confirmation(
             await db.commit()
 
         prod = await _load_product_live(db, conf.product_id)
-        avail = prod.inventory.available if (prod and prod.inventory) else 0
+        conf_sku_id = int(conf.sku_id) if conf.sku_id is not None else None
+        if conf_sku_id is not None:
+            sku = await db.get(ProductSku, conf_sku_id)
+            avail = int(sku.available) if sku is not None else 0
+        else:
+            avail = prod.inventory.available if (prod and prod.inventory) else 0
         line_cents = int(conf.quoted_price) * int(conf.quantity)
         return CartConfirmPreviewOut(
             confirmation_token=conf.token,
             status=conf.status,
             product_id=conf.product_id,
+            sku_id=conf_sku_id,
             product_name=conf.product_name_snapshot or (prod.product_name if prod else f"#{conf.product_id}"),
             selected_options=conf.selected_options or "默认规格",
             quantity=conf.quantity,

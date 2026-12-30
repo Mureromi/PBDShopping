@@ -74,6 +74,7 @@ async def create_preview(
         db,
         customer_id=user.user_id,
         product_id=req.product_id,
+        sku_id=req.sku_id,
         quantity=req.quantity,
         session_id=req.session_id,
         selected_options=req.selected_options,

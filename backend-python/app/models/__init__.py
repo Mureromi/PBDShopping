@@ -8,6 +8,7 @@ from app.models.entities import (
     Inventory,
     LogisticsInfo,
     Merchant,
+    MerchantProfile,
     Order,
     OrderItem,
     Payment,
@@ -16,9 +17,13 @@ from app.models.entities import (
     Product,
     ProductCategory,
     ProductImage,
+    ProductSku,
     ProductSpec,
     ReturnExchange,
     Review,
+    User,
+    UserAddress,
+    UserRole,
 )
 
 __all__ = [
@@ -31,6 +36,7 @@ __all__ = [
     "Inventory",
     "LogisticsInfo",
     "Merchant",
+    "MerchantProfile",
     "Order",
     "OrderItem",
     "Payment",
@@ -39,7 +45,11 @@ __all__ = [
     "Product",
     "ProductCategory",
     "ProductImage",
+    "ProductSku",
     "ProductSpec",
     "ReturnExchange",
     "Review",
+    "User",
+    "UserAddress",
+    "UserRole",
 ]

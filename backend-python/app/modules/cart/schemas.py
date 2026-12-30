@@ -6,12 +6,15 @@ from pydantic import BaseModel, ConfigDict, Field
 class CartItemOut(BaseModel):
     cart_item_id: int
     product_id: int
+    sku_id: int | None = None
+    sku_code: str | None = None
+    spec_combination: dict[str, str] | None = None
     name: str
     category_id: int | None = None
     category_name: str | None = None
     merchant_id: int | None = None
     merchant_name: str | None = None
-    unit_price: str  # 2-decimal CNY string from live SQLite cents
+    unit_price: str  # 2-decimal CNY string from live DB cents
     unit_price_cents: int
     quantity: int
     line_total: str  # 2-decimal CNY string from integer-cents multiplication
@@ -45,6 +48,7 @@ class CartPreviewCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     product_id: int = Field(gt=0)
+    sku_id: int | None = Field(default=None, gt=0)
     quantity: int = Field(default=1, ge=1, le=99)
     selected_options: str | None = Field(default=None, max_length=255)
     session_id: str | None = Field(default=None, max_length=128)
@@ -54,6 +58,7 @@ class CartConfirmPreviewOut(BaseModel):
     confirmation_token: str
     status: str  # PENDING | CONSUMED | CANCELLED | EXPIRED | REJECTED
     product_id: int
+    sku_id: int | None = None
     product_name: str
     selected_options: str | None = None
     quantity: int
@@ -85,6 +90,7 @@ class CartConfirmResultOut(BaseModel):
     reason_code: str | None = None
     message: str
     product_id: int
+    sku_id: int | None = None
     quantity_requested: int
     quantity_added: int = 0
     final_quantity: int = 0

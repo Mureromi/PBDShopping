@@ -29,6 +29,9 @@ from app.models.entities import (
     Payment,
     PaymentEvent,
     Product,
+    ProductSku,
+    User,
+    UserAddress,
 )
 from app.modules.trade.schemas import (
     ExpectedOrderItem,
@@ -43,8 +46,10 @@ from app.modules.trade.schemas import (
     PaymentOut,
     ReconcileProductRow,
     ReconcileReportOut,
+    ReconcileSkuRow,
     TimeoutSweepOut,
 )
+from app.modules.users.service import address_to_snapshot
 
 DEFAULT_ORDER_TTL_SECONDS = 900  # 15 minutes
 PROVIDER_MOCK = "mock_pay"
@@ -74,6 +79,7 @@ class _CartSnap:
     eff_quantity: int
     selected_options_norm: str
     item_token: str
+    sku_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +90,16 @@ class _ProdSnap:
     price_cents: int
     is_active: bool
     available: int
+
+
+@dataclass(frozen=True)
+class _SkuSnap:
+    sku_id: int
+    product_id: int
+    price_cents: int
+    available: int
+    is_active: bool
+    spec_combination: dict[str, str]
 
 
 def _is_sqlite_busy_error(exc: Exception) -> bool:
@@ -166,8 +182,11 @@ def _normalize_expected_items(expected_items: list[ExpectedOrderItem] | None) ->
         # Append item_token whenever explicitly supplied so legacy envelopes stay hash-compatible.
         if it.item_token is not None:
             base.append(str(it.item_token).strip())
+        # Append tagged sku marker only when explicitly supplied to avoid colliding with item_token.
+        if it.sku_id is not None:
+            base.append(["sku", int(it.sku_id)])
         rows.append(base)
-    return sorted(rows)
+    return sorted(rows, key=lambda r: (r[0], json.dumps(r, separators=(",", ":"))))
 
 
 def _canonical_order_envelope(
@@ -177,6 +196,7 @@ def _canonical_order_envelope(
     override_map: dict[int, int],
     expected_total_cents: int | None,
     expected_items: list[ExpectedOrderItem] | None = None,
+    shipping_address_id: int | None = None,
 ) -> dict:
     """Canonical request envelope identifying a distinct order-creation intent."""
     env: dict = {
@@ -187,6 +207,8 @@ def _canonical_order_envelope(
     }
     if expected_items is not None:
         env["expected_items"] = _normalize_expected_items(expected_items)
+    if shipping_address_id is not None:
+        env["shipping_address_id"] = int(shipping_address_id)
     return env
 
 
@@ -254,6 +276,10 @@ async def _serialize_orders(db: AsyncSession, orders: list[Order]) -> list[Order
             OrderItemOut(
                 order_item_id=it.order_item_id,
                 product_id=it.product_id,
+                sku_id=int(it.sku_id) if it.sku_id is not None else None,
+                sku_spec_snapshot=dict(it.sku_spec_snapshot)
+                if it.sku_spec_snapshot is not None
+                else None,
                 product_name=it.product_name_snapshot or f"商品 #{it.product_id}",
                 quantity=int(it.quantity),
                 unit_price=cents_to_yuan_str(it.price),
@@ -298,6 +324,12 @@ async def _serialize_orders(db: AsyncSession, orders: list[Order]) -> list[Order
                 status=order.status,
                 total=cents_to_yuan_str(order.total_price),
                 total_cents=int(order.total_price),
+                shipping_address_id=int(order.shipping_address_id)
+                if order.shipping_address_id is not None
+                else None,
+                shipping_address_snapshot=dict(order.shipping_address_snapshot)
+                if order.shipping_address_snapshot is not None
+                else None,
                 expires_at=_iso_utc(order.expires_at),
                 paid_at=_iso_utc(order.paid_at),
                 closing_at=_iso_utc(order.closing_at),
@@ -352,6 +384,22 @@ async def preview_checkout_from_cart(
         .all()
     }
 
+    sku_ids = sorted({int(r.sku_id) for r in rows if r.sku_id is not None})
+    skus: dict[int, ProductSku] = {}
+    if sku_ids:
+        skus = {
+            int(s.sku_id): s
+            for s in (
+                await db.execute(select(ProductSku).where(ProductSku.sku_id.in_(sku_ids)))
+            )
+            .scalars()
+            .all()
+        }
+
+    qty_by_pid: dict[int, int] = {}
+    for row in rows:
+        qty_by_pid[int(row.product_id)] = qty_by_pid.get(int(row.product_id), 0) + int(row.quantity)
+
     items: list[OrderPreviewItemOut] = []
     issues: list[str] = []
     total_cents = 0
@@ -366,6 +414,7 @@ async def preview_checkout_from_cart(
                     cart_item_id=row.cart_item_id,
                     item_token=row.item_token,
                     product_id=row.product_id,
+                    sku_id=int(row.sku_id) if row.sku_id is not None else None,
                     product_name=f"商品 #{row.product_id}",
                     selected_options=_norm_selected_options(row.selected_options) or None,
                     quantity=row.quantity,
@@ -381,15 +430,39 @@ async def preview_checkout_from_cart(
             )
             continue
 
-        available = prod.inventory.available if prod.inventory else 0
-        line_cents = int(prod.price) * int(row.quantity)
+        prod_available = prod.inventory.available if prod.inventory else 0
+        sku = skus.get(int(row.sku_id)) if row.sku_id is not None else None
+        issue: str | None = None
+        if row.sku_id is not None:
+            if sku is None or int(sku.product_id) != int(prod.product_id):
+                unit_price_cents = 0
+                available = 0
+                eff_active = False
+                issue = "商品规格不存在"
+            else:
+                unit_price_cents = int(sku.price_cents)
+                available = int(sku.available)
+                eff_active = bool(prod.is_active) and bool(sku.is_active)
+                if not prod.is_active:
+                    issue = "商品已下架"
+                elif not sku.is_active:
+                    issue = "该规格已下架"
+                elif available < row.quantity:
+                    issue = f"该规格库存不足（当前可售 {available} 件，需 {row.quantity} 件）"
+                elif prod_available < qty_by_pid[int(prod.product_id)]:
+                    issue = f"商品总库存不足（当前可售 {prod_available} 件，合计需 {qty_by_pid[int(prod.product_id)]} 件）"
+        else:
+            unit_price_cents = int(prod.price)
+            available = prod_available
+            eff_active = bool(prod.is_active)
+            if not prod.is_active:
+                issue = "商品已下架"
+            elif available < qty_by_pid[int(prod.product_id)]:
+                issue = f"库存不足（当前可售 {available} 件，需 {qty_by_pid[int(prod.product_id)]} 件）"
+
+        line_cents = unit_price_cents * int(row.quantity)
         total_cents += line_cents
         total_qty += int(row.quantity)
-        issue: str | None = None
-        if not prod.is_active:
-            issue = "商品已下架"
-        elif available < row.quantity:
-            issue = f"库存不足（当前可售 {available} 件，需 {row.quantity} 件）"
         if issue:
             issues.append(f"「{prod.product_name}」：{issue}")
 
@@ -398,16 +471,17 @@ async def preview_checkout_from_cart(
                 cart_item_id=row.cart_item_id,
                 item_token=row.item_token,
                 product_id=prod.product_id,
+                sku_id=int(row.sku_id) if row.sku_id is not None else None,
                 merchant_id=int(prod.merchant_id),
                 product_name=prod.product_name,
                 selected_options=_norm_selected_options(row.selected_options) or None,
                 quantity=int(row.quantity),
-                unit_price=cents_to_yuan_str(prod.price),
-                unit_price_cents=int(prod.price),
+                unit_price=cents_to_yuan_str(unit_price_cents),
+                unit_price_cents=unit_price_cents,
                 line_total=cents_to_yuan_str(line_cents),
                 line_total_cents=line_cents,
                 available=available,
-                is_active=bool(prod.is_active),
+                is_active=eff_active,
                 ok=issue is None,
                 issue=issue,
             )
@@ -444,9 +518,10 @@ async def create_order_from_cart(
     expected_total_cents: int | None = None,
     expected_items: list[ExpectedOrderItem] | None = None,
     item_quantities: list[OrderCreateItemOverride] | None = None,
+    shipping_address_id: int | None = None,
     ttl_seconds: int | None = None,
 ) -> OrderCreateResultOut:
-    """Create a PENDING order atomically with persistent Idempotency-Key & sorted product_id reservation."""
+    """Create a PENDING order atomically with persistent Idempotency-Key & sorted SKU/product reservation."""
     clean_key = (idem_key or "").strip()
     if len(clean_key) < 8 or len(clean_key) > 128:
         raise AppError(
@@ -505,6 +580,7 @@ async def create_order_from_cart(
                 eff_quantity=override_map.get(int(r.cart_item_id), int(r.quantity)),
                 selected_options_norm=_norm_selected_options(r.selected_options),
                 item_token=str(r.item_token or ""),
+                sku_id=int(r.sku_id) if r.sku_id is not None else None,
             )
             for r in cart_rows_raw
         ]
@@ -515,6 +591,7 @@ async def create_order_from_cart(
             override_map=override_map,
             expected_total_cents=expected_total_cents,
             expected_items=expected_items,
+            shipping_address_id=shipping_address_id,
         )
         req_hash = _canonical_order_hash(incoming_envelope)
 
@@ -543,7 +620,7 @@ async def create_order_from_cart(
                 ):
                     matched = True
                     # 2. If caller did NOT bind explicit expected_items (legacy callers), still reject
-                    # when SQLite reused the cart_item_id for a different product or quantity!
+                    # when SQLite reused the cart_item_id for a different product, SKU, or quantity!
                     # Compare against immutable cart_snaps (safe even after rollback!).
                     if expected_by_cid is None:
                         resolved_map = {
@@ -551,9 +628,19 @@ async def create_order_from_cart(
                             for row in (stored_payload.get("resolved_items") or [])
                             if isinstance(row, list) and len(row) == 3
                         }
+                        resolved_sku_map = None
+                        if isinstance(stored_payload.get("resolved_sku_ids"), list):
+                            resolved_sku_map = {
+                                int(row[0]): (int(row[1]) if row[1] is not None else None)
+                                for row in stored_payload["resolved_sku_ids"]
+                                if isinstance(row, list) and len(row) == 2
+                            }
                         for cs in cart_snaps:
                             expected_pair = resolved_map.get(cs.cart_item_id)
                             if expected_pair is None or expected_pair != (cs.product_id, cs.eff_quantity):
+                                matched = False
+                                break
+                            if resolved_sku_map is not None and resolved_sku_map.get(cs.cart_item_id) != cs.sku_id:
                                 matched = False
                                 break
             else:
@@ -616,10 +703,24 @@ async def create_order_from_cart(
                 return replay_res
             raise NotFoundError("部分选中购物车条目不存在或不属于当前账号")
 
+        # Resolve optional shipping address (after idempotency replay so deleted addresses don't break replays).
+        address_snapshot: dict[str, object] | None = None
+        if shipping_address_id is not None:
+            user_row = (
+                await db.execute(select(User).where(User.legacy_customer_id == customer_id))
+            ).scalar_one_or_none()
+            addr = await db.get(UserAddress, int(shipping_address_id))
+            if addr is None:
+                raise NotFoundError("收货地址不存在")
+            if user_row is None or int(addr.user_id) != int(user_row.user_id):
+                raise ForbiddenError("无权使用其他账号的收货地址")
+            address_snapshot = address_to_snapshot(addr)
+
         # Sort deterministically by (product_id, cart_item_id) and (cart_item_id) for deadlock-free updates.
         ordered_snaps = sorted(cart_snaps, key=lambda s: (s.product_id, s.cart_item_id))
         snaps_by_cid = sorted(cart_snaps, key=lambda s: s.cart_item_id)
         qty_by_pid: dict[int, int] = {}
+        qty_by_sku: dict[int, int] = {}
         for cs in ordered_snaps:
             if cs.eff_quantity < 1 or cs.eff_quantity > 99:
                 raise AppError(
@@ -628,8 +729,11 @@ async def create_order_from_cart(
                     status_code=status.HTTP_400_BAD_REQUEST,
                 )
             qty_by_pid[cs.product_id] = qty_by_pid.get(cs.product_id, 0) + cs.eff_quantity
+            if cs.sku_id is not None:
+                qty_by_sku[cs.sku_id] = qty_by_sku.get(cs.sku_id, 0) + cs.eff_quantity
 
         sorted_pids = sorted(qty_by_pid.keys())
+        sorted_sku_ids = sorted(qty_by_sku.keys())
         prods_raw = (
             await db.execute(
                 select(Product)
@@ -649,11 +753,37 @@ async def create_order_from_cart(
             for p in prods_raw
         }
 
-        # 3. Validate live product status, expected item bindings, single-merchant ownership, price, and zero-yuan rule
+        sku_snaps: dict[int, _SkuSnap] = {}
+        if sorted_sku_ids:
+            skus_raw = (
+                await db.execute(select(ProductSku).where(ProductSku.sku_id.in_(sorted_sku_ids)))
+            ).scalars().all()
+            sku_snaps = {
+                int(s.sku_id): _SkuSnap(
+                    sku_id=int(s.sku_id),
+                    product_id=int(s.product_id),
+                    price_cents=int(s.price_cents),
+                    available=int(s.available),
+                    is_active=bool(s.is_active),
+                    spec_combination=dict(s.spec_combination or {}),
+                )
+                for s in skus_raw
+            }
+
+        def _snap_unit_price(cs: _CartSnap) -> int | None:
+            if cs.sku_id is not None:
+                ss = sku_snaps.get(cs.sku_id)
+                return ss.price_cents if ss is not None else None
+            ps = prod_snaps.get(cs.product_id)
+            return ps.price_cents if ps is not None else None
+
+        # 3. Validate live product/SKU status, expected item bindings, single-merchant ownership, price, and zero-yuan rule
         if expected_by_cid is not None:
             for cs in ordered_snaps:
                 exp = expected_by_cid[cs.cart_item_id]
                 ps = prod_snaps.get(cs.product_id)
+                ss = sku_snaps.get(cs.sku_id) if cs.sku_id is not None else None
+                actual_unit_price = _snap_unit_price(cs)
                 opt_mismatch = (
                     exp.selected_options is not None
                     and _norm_selected_options(exp.selected_options) != cs.selected_options_norm
@@ -662,15 +792,21 @@ async def create_order_from_cart(
                     exp.item_token is not None
                     and str(exp.item_token).strip() != cs.item_token
                 )
+                sku_mismatch = exp.sku_id is not None and cs.sku_id != int(exp.sku_id)
+                sku_invalid = cs.sku_id is not None and (
+                    ss is None or not ss.is_active or ss.product_id != cs.product_id
+                )
                 if (
                     cs.product_id != int(exp.product_id)
                     or cs.eff_quantity != int(exp.quantity)
                     or opt_mismatch
                     or token_mismatch
+                    or sku_mismatch
+                    or sku_invalid
                     or ps is None
                     or not ps.is_active
                     or (exp.merchant_id is not None and ps.merchant_id != int(exp.merchant_id))
-                    or ps.price_cents != int(exp.unit_price_cents)
+                    or actual_unit_price != int(exp.unit_price_cents)
                 ):
                     mismatch_details = {
                         "cart_item_id": cs.cart_item_id,
@@ -680,6 +816,8 @@ async def create_order_from_cart(
                         "actual_item_token": cs.item_token,
                         "expected_product_id": int(exp.product_id),
                         "actual_product_id": cs.product_id,
+                        "expected_sku_id": int(exp.sku_id) if exp.sku_id is not None else None,
+                        "actual_sku_id": cs.sku_id,
                         "expected_quantity": int(exp.quantity),
                         "actual_quantity": cs.eff_quantity,
                         "expected_selected_options": _norm_selected_options(exp.selected_options)
@@ -687,7 +825,7 @@ async def create_order_from_cart(
                         else None,
                         "actual_selected_options": cs.selected_options_norm or None,
                         "expected_unit_price_cents": int(exp.unit_price_cents),
-                        "actual_unit_price_cents": ps.price_cents if ps is not None else None,
+                        "actual_unit_price_cents": actual_unit_price,
                     }
                     # Handle cross-worker race where winner committed AND user re-added reusing the same
                     # CartItemID (with a new item_token) between our SELECT idem and SELECT cart reads.
@@ -714,7 +852,21 @@ async def create_order_from_cart(
                     details={"product_id": pid},
                 )
             distinct_merchant_ids.add(ps.merchant_id)
-            total_cents += ps.price_cents * qty_by_pid[pid]
+
+        for cs in ordered_snaps:
+            if cs.sku_id is not None:
+                ss = sku_snaps.get(cs.sku_id)
+                if ss is None or not ss.is_active or ss.product_id != cs.product_id:
+                    raise AppError(
+                        code="PRODUCT_DELISTED",
+                        message=f"商品 #{cs.product_id} 所选规格已下架或不存在，订单未创建，购物车已保留",
+                        status_code=status.HTTP_409_CONFLICT,
+                        details={"product_id": cs.product_id, "sku_id": cs.sku_id},
+                    )
+                unit_price = ss.price_cents
+            else:
+                unit_price = prod_snaps[cs.product_id].price_cents
+            total_cents += unit_price * cs.eff_quantity
 
         if len(distinct_merchant_ids) > 1:
             raise AppError(
@@ -751,14 +903,12 @@ async def create_order_from_cart(
         resolved_snapshot = sorted(
             [cs.cart_item_id, cs.product_id, cs.eff_quantity] for cs in ordered_snaps
         )
-        payload_json = json.dumps(
-            {
-                "envelope": incoming_envelope,
-                "resolved_items": resolved_snapshot,
-            },
-            separators=(",", ":"),
-            sort_keys=True,
-        )
+        idem_payload_dict: dict[str, object] = {
+            "envelope": incoming_envelope,
+            "resolved_items": resolved_snapshot,
+            "resolved_sku_ids": sorted([cs.cart_item_id, cs.sku_id] for cs in ordered_snaps),
+        }
+        payload_json = json.dumps(idem_payload_dict, separators=(",", ":"), sort_keys=True)
         effective_ttl = max(
             1,
             int(ttl_seconds if ttl_seconds is not None else get_settings().order_ttl_seconds),
@@ -782,7 +932,7 @@ async def create_order_from_cart(
                     if replay_res is not None:
                         return replay_res
 
-                # (a) Atomic CAS consumption of selected cart rows (exact match on id/token/product/qty/options)
+                # (a) Atomic CAS consumption of selected cart rows (exact match on id/token/product/sku/qty/options)
                 for cs in snaps_by_cid:
                     del_res = await db.execute(
                         delete(CartItem).where(
@@ -791,6 +941,7 @@ async def create_order_from_cart(
                                 CartItem.cart_item_id == cs.cart_item_id,
                                 CartItem.item_token == cs.item_token,
                                 CartItem.product_id == cs.product_id,
+                                CartItem.cart_sku_key == (cs.sku_id if cs.sku_id is not None else 0),
                                 CartItem.quantity == cs.db_quantity,
                                 func.coalesce(CartItem.selected_options, "") == cs.selected_options_norm,
                             )
@@ -808,8 +959,10 @@ async def create_order_from_cart(
                             details={"cart_item_id": cs.cart_item_id},
                         )
 
-                # (a2) Re-validate live Product state inside the write transaction so a price increase,
-                #      merchant change, or delist committed between initial read and write lock rolls back cleanly.
+                # (a2) Re-validate live Product, ProductSku, and optional UserAddress state inside the write
+                #      transaction so concurrent price increases, merchant changes, delists, or address deletions
+                #      roll back cleanly.
+                is_pg = db.get_bind().dialect.name != "sqlite"
                 live_prod_stmt = (
                     select(
                         Product.product_id,
@@ -821,13 +974,49 @@ async def create_order_from_cart(
                     .where(Product.product_id.in_(sorted_pids))
                     .order_by(Product.product_id.asc())
                 )
-                if db.get_bind().dialect.name != "sqlite":
+                if is_pg:
                     live_prod_stmt = live_prod_stmt.with_for_update(read=True)
                 live_prods = {
                     int(row.product_id): row
                     for row in (await db.execute(live_prod_stmt)).all()
                 }
-                live_total_cents = 0
+
+                live_skus: dict[int, object] = {}
+                if sorted_sku_ids:
+                    live_sku_stmt = (
+                        select(
+                            ProductSku.sku_id,
+                            ProductSku.product_id,
+                            ProductSku.price_cents,
+                            ProductSku.available,
+                            ProductSku.is_active,
+                            ProductSku.spec_combination,
+                        )
+                        .where(ProductSku.sku_id.in_(sorted_sku_ids))
+                        .order_by(ProductSku.sku_id.asc())
+                    )
+                    if is_pg:
+                        # Exclusive FOR UPDATE in sku_id ASC order prevents SHARE->UPDATE lock-upgrade deadlocks.
+                        live_sku_stmt = live_sku_stmt.with_for_update()
+                    live_skus = {
+                        int(row.sku_id): row
+                        for row in (await db.execute(live_sku_stmt)).all()
+                    }
+
+                live_address_snapshot = address_snapshot
+                if shipping_address_id is not None:
+                    addr_stmt = select(UserAddress).where(
+                        UserAddress.address_id == int(shipping_address_id)
+                    )
+                    if is_pg:
+                        addr_stmt = addr_stmt.with_for_update(read=True)
+                    live_addr = (await db.execute(addr_stmt)).scalar_one_or_none()
+                    if live_addr is None:
+                        await db.rollback()
+                        raise NotFoundError("收货地址不存在或已被删除，请重新选择")
+                    live_address_snapshot = address_to_snapshot(live_addr)
+
+                pids_with_legacy_line = {cs.product_id for cs in ordered_snaps if cs.sku_id is None}
                 live_names: dict[int, str] = {}
                 for pid in sorted_pids:
                     ps = prod_snaps[pid]
@@ -848,11 +1037,19 @@ async def create_order_from_cart(
                             status_code=status.HTTP_409_CONFLICT,
                             details={"product_id": pid},
                         )
-                    if int(lp.price) != ps.price_cents:
+                    if pid in pids_with_legacy_line and int(lp.price) != ps.price_cents:
                         new_total = sum(
-                            int(live_prods[p].price) * qty_by_pid[p]
-                            for p in sorted_pids
-                            if p in live_prods
+                            (
+                                int(live_skus[cs.sku_id].price_cents)
+                                if cs.sku_id is not None and cs.sku_id in live_skus
+                                else (
+                                    int(live_prods[cs.product_id].price)
+                                    if cs.product_id in live_prods
+                                    else 0
+                                )
+                            )
+                            * cs.eff_quantity
+                            for cs in ordered_snaps
                         )
                         await db.rollback()
                         raise AppError(
@@ -869,8 +1066,58 @@ async def create_order_from_cart(
                                 "product_id": pid,
                             },
                         )
-                    live_total_cents += int(lp.price) * qty_by_pid[pid]
                     live_names[pid] = str(lp.product_name)
+
+                for sid in sorted_sku_ids:
+                    ss = sku_snaps[sid]
+                    ls = live_skus.get(sid)
+                    if ls is None or not bool(ls.is_active) or int(ls.product_id) != ss.product_id:
+                        await db.rollback()
+                        raise AppError(
+                            code="PRODUCT_DELISTED",
+                            message=f"商品 #{ss.product_id} 所选规格已下架或不可购买，订单未创建，购物车已保留",
+                            status_code=status.HTTP_409_CONFLICT,
+                            details={"product_id": ss.product_id, "sku_id": sid},
+                        )
+                    if int(ls.price_cents) != ss.price_cents:
+                        new_total = sum(
+                            (
+                                int(live_skus[cs.sku_id].price_cents)
+                                if cs.sku_id is not None and cs.sku_id in live_skus
+                                else (
+                                    int(live_prods[cs.product_id].price)
+                                    if cs.product_id in live_prods
+                                    else 0
+                                )
+                            )
+                            * cs.eff_quantity
+                            for cs in ordered_snaps
+                        )
+                        await db.rollback()
+                        raise AppError(
+                            code="PRICE_CHANGED",
+                            message=(
+                                f"规格价格已变动（原确认总价 ¥{cents_to_yuan_str(total_cents)} "
+                                f"→ 最新实时总价 ¥{cents_to_yuan_str(new_total)}），请重新核对并确认下单"
+                            ),
+                            status_code=status.HTTP_409_CONFLICT,
+                            details={
+                                "expected_total_cents": total_cents,
+                                "current_total_cents": new_total,
+                                "current_total": cents_to_yuan_str(new_total),
+                                "product_id": ss.product_id,
+                                "sku_id": sid,
+                            },
+                        )
+
+                live_total_cents = 0
+                for cs in ordered_snaps:
+                    unit_p = (
+                        int(live_skus[cs.sku_id].price_cents)
+                        if cs.sku_id is not None
+                        else int(live_prods[cs.product_id].price)
+                    )
+                    live_total_cents += unit_p * cs.eff_quantity
                 if live_total_cents <= 0:
                     await db.rollback()
                     raise AppError(
@@ -880,7 +1127,35 @@ async def create_order_from_cart(
                         details={"total_cents": live_total_cents},
                     )
 
-                # (b) Reserve inventory atomically in ascending product_id order
+                # (b) Reserve ProductSku (ascending sku_id) FIRST, then aggregate Inventory (ascending product_id)
+                #     so all trade paths share one deadlock-free lock ordering.
+                for sid in sorted_sku_ids:
+                    q = qty_by_sku[sid]
+                    sku_upd = await db.execute(
+                        update(ProductSku)
+                        .where(and_(ProductSku.sku_id == sid, ProductSku.available >= q))
+                        .values(
+                            available=ProductSku.available - q,
+                            reserved=ProductSku.reserved + q,
+                        )
+                    )
+                    if sku_upd.rowcount != 1:
+                        ss = sku_snaps[sid]
+                        live_avail = int(live_skus[sid].available) if sid in live_skus else ss.available
+                        pname = live_names.get(ss.product_id, prod_snaps[ss.product_id].product_name)
+                        await db.rollback()
+                        raise AppError(
+                            code="OUT_OF_STOCK",
+                            message=f"「{pname}」所选规格库存不足（当前可售 {live_avail} 件，需 {q} 件），已整单回滚并保留购物车",
+                            status_code=status.HTTP_409_CONFLICT,
+                            details={
+                                "product_id": ss.product_id,
+                                "sku_id": sid,
+                                "available": live_avail,
+                                "requested": q,
+                            },
+                        )
+
                 for pid in sorted_pids:
                     q = qty_by_pid[pid]
                     upd = await db.execute(
@@ -894,11 +1169,15 @@ async def create_order_from_cart(
                     if upd.rowcount != 1:
                         ps = prod_snaps[pid]
                         await db.rollback()
+                        fresh_inv_avail = (
+                            await db.execute(select(Inventory.available).where(Inventory.product_id == pid))
+                        ).scalar_one_or_none()
+                        live_avail = int(fresh_inv_avail) if fresh_inv_avail is not None else ps.available
                         raise AppError(
                             code="OUT_OF_STOCK",
-                            message=f"「{ps.product_name}」库存不足（当前可售 {ps.available} 件，需 {q} 件），已整单回滚并保留购物车",
+                            message=f"「{ps.product_name}」库存不足（当前可售 {live_avail} 件，需 {q} 件），已整单回滚并保留购物车",
                             status_code=status.HTTP_409_CONFLICT,
-                            details={"product_id": pid, "available": ps.available, "requested": q},
+                            details={"product_id": pid, "available": live_avail, "requested": q},
                         )
 
                 # (c) Insert Order inside SAVEPOINT so OrderNo collisions retry cleanly without expiring state
@@ -915,6 +1194,10 @@ async def create_order_from_cart(
                                 merchant_id=first_merchant_id,
                                 total_price=live_total_cents,
                                 status="PENDING",
+                                shipping_address_id=int(shipping_address_id)
+                                if shipping_address_id is not None
+                                else None,
+                                shipping_address_snapshot=live_address_snapshot,
                                 expires_at=expires_at,
                             )
                             db.add(order_row)
@@ -938,16 +1221,25 @@ async def create_order_from_cart(
                         raise
 
                 assert order_id_val is not None
-                # (d) Insert OrderItems + IdempotencyKey and commit outer transaction
-                for pid in sorted_pids:
-                    ps = prod_snaps[pid]
+                # (d) Insert one OrderItem per selected cart row (preserving distinct SKUs of same SPU)
+                for cs in ordered_snaps:
+                    ps = prod_snaps[cs.product_id]
+                    if cs.sku_id is not None:
+                        ls = live_skus[cs.sku_id]
+                        unit_price = int(ls.price_cents)
+                        spec_snap = dict(ls.spec_combination or {})
+                    else:
+                        unit_price = int(live_prods[cs.product_id].price)
+                        spec_snap = None
                     db.add(
                         OrderItem(
                             order_id=order_id_val,
-                            product_id=pid,
-                            product_name_snapshot=live_names.get(pid, ps.product_name),
-                            quantity=qty_by_pid[pid],
-                            price=ps.price_cents,
+                            product_id=cs.product_id,
+                            sku_id=cs.sku_id,
+                            sku_spec_snapshot=spec_snap,
+                            product_name_snapshot=live_names.get(cs.product_id, ps.product_name),
+                            quantity=cs.eff_quantity,
+                            price=unit_price,
                         )
                     )
                 db.add(
@@ -1063,23 +1355,46 @@ async def _release_order_inventory(db: AsyncSession, order_id: int) -> None:
             await db.execute(
                 select(OrderItem)
                 .where(OrderItem.order_id == order_id)
-                .order_by(OrderItem.product_id.asc())
+                .order_by(OrderItem.product_id.asc(), OrderItem.order_item_id.asc())
             )
         )
         .scalars()
         .all()
     )
+    qty_by_sku: dict[int, int] = {}
+    qty_by_pid: dict[int, int] = {}
     for it in items:
+        q = int(it.quantity)
+        qty_by_pid[int(it.product_id)] = qty_by_pid.get(int(it.product_id), 0) + q
+        if it.sku_id is not None:
+            sid = int(it.sku_id)
+            qty_by_sku[sid] = qty_by_sku.get(sid, 0) + q
+
+    for sid in sorted(qty_by_sku.keys()):
+        q = qty_by_sku[sid]
+        sku_upd = await db.execute(
+            update(ProductSku)
+            .where(and_(ProductSku.sku_id == sid, ProductSku.reserved >= q))
+            .values(
+                reserved=ProductSku.reserved - q,
+                available=ProductSku.available + q,
+            )
+        )
+        if sku_upd.rowcount != 1:
+            raise RuntimeError(f"SKU inventory release invariant violated for sku {sid}")
+
+    for pid in sorted(qty_by_pid.keys()):
+        q = qty_by_pid[pid]
         upd = await db.execute(
             update(Inventory)
-            .where(and_(Inventory.product_id == it.product_id, Inventory.reserved >= it.quantity))
+            .where(and_(Inventory.product_id == pid, Inventory.reserved >= q))
             .values(
-                reserved=Inventory.reserved - it.quantity,
-                available=Inventory.available + it.quantity,
+                reserved=Inventory.reserved - q,
+                available=Inventory.available + q,
             )
         )
         if upd.rowcount != 1:
-            raise RuntimeError(f"Inventory release invariant violated for product {it.product_id}")
+            raise RuntimeError(f"Inventory release invariant violated for product {pid}")
 
 
 async def _commit_order_inventory_sold(db: AsyncSession, order_id: int) -> None:
@@ -1088,23 +1403,46 @@ async def _commit_order_inventory_sold(db: AsyncSession, order_id: int) -> None:
             await db.execute(
                 select(OrderItem)
                 .where(OrderItem.order_id == order_id)
-                .order_by(OrderItem.product_id.asc())
+                .order_by(OrderItem.product_id.asc(), OrderItem.order_item_id.asc())
             )
         )
         .scalars()
         .all()
     )
+    qty_by_sku: dict[int, int] = {}
+    qty_by_pid: dict[int, int] = {}
     for it in items:
+        q = int(it.quantity)
+        qty_by_pid[int(it.product_id)] = qty_by_pid.get(int(it.product_id), 0) + q
+        if it.sku_id is not None:
+            sid = int(it.sku_id)
+            qty_by_sku[sid] = qty_by_sku.get(sid, 0) + q
+
+    for sid in sorted(qty_by_sku.keys()):
+        q = qty_by_sku[sid]
+        sku_upd = await db.execute(
+            update(ProductSku)
+            .where(and_(ProductSku.sku_id == sid, ProductSku.reserved >= q))
+            .values(
+                reserved=ProductSku.reserved - q,
+                sold=ProductSku.sold + q,
+            )
+        )
+        if sku_upd.rowcount != 1:
+            raise RuntimeError(f"SKU inventory sold invariant violated for sku {sid}")
+
+    for pid in sorted(qty_by_pid.keys()):
+        q = qty_by_pid[pid]
         upd = await db.execute(
             update(Inventory)
-            .where(and_(Inventory.product_id == it.product_id, Inventory.reserved >= it.quantity))
+            .where(and_(Inventory.product_id == pid, Inventory.reserved >= q))
             .values(
-                reserved=Inventory.reserved - it.quantity,
-                sold=Inventory.sold + it.quantity,
+                reserved=Inventory.reserved - q,
+                sold=Inventory.sold + q,
             )
         )
         if upd.rowcount != 1:
-            raise RuntimeError(f"Inventory sold invariant violated for product {it.product_id}")
+            raise RuntimeError(f"Inventory sold invariant violated for product {pid}")
 
 
 async def mock_pay_order(
@@ -1626,13 +1964,42 @@ _RECONCILE_SNAPSHOT_SQL = text(
 )
 
 
+_RECONCILE_SKU_SQL = text(
+    """
+    WITH sku_order_agg AS (
+        SELECT
+            oi.sku_id AS sku_id,
+            COALESCE(SUM(CASE WHEN o."Status" = 'PENDING' THEN oi."Quantity" ELSE 0 END), 0) AS expected_reserved,
+            COALESCE(SUM(CASE WHEN o."Status" = 'PAID' THEN oi."Quantity" ELSE 0 END), 0) AS expected_sold
+        FROM orderitem oi
+        JOIN orders o ON o."OrderID" = oi."OrderID"
+        WHERE o."Status" IN ('PENDING', 'PAID') AND oi.sku_id IS NOT NULL
+        GROUP BY oi.sku_id
+    )
+    SELECT
+        s.sku_id,
+        s.product_id,
+        s.sku_code,
+        s.available,
+        s.reserved,
+        s.sold,
+        COALESCE(soa.expected_reserved, 0) AS expected_reserved,
+        COALESCE(soa.expected_sold, 0) AS expected_sold
+    FROM product_skus s
+    LEFT JOIN sku_order_agg soa ON soa.sku_id = s.sku_id
+    ORDER BY s.sku_id ASC
+    """
+)
+
+
 async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
-    """Verify inventory conservation on a single consistent snapshot, including missing inventory rows."""
+    """Verify inventory and SKU conservation on a single consistent snapshot, including missing inventory rows."""
     bind = db.get_bind()
     dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
 
-    async def _run_reads(exec_target) -> tuple[list, list, list]:
+    async def _run_reads(exec_target) -> tuple[list, list, list, list]:
         snap_rows = list((await exec_target.execute(_RECONCILE_SNAPSHOT_SQL)).all())
+        sku_rows = list((await exec_target.execute(_RECONCILE_SKU_SQL)).all())
         if snap_rows:
             pending_cnt = int(snap_rows[0][8] or 0)
             paid_cnt = int(snap_rows[0][9] or 0)
@@ -1664,12 +2031,12 @@ async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
                 )
             ).all()
         )
-        return snap_rows, [pending_cnt, paid_cnt, closed_cnt], anomaly_rows
+        return snap_rows, sku_rows, [pending_cnt, paid_cnt, closed_cnt], anomaly_rows
 
     # SQLite's legacy sqlite3 isolation_level="" does NOT emit BEGIN for SELECT statements,
     # so multiple SELECTs run in autocommit unless we open an explicit DEFERRED read transaction.
     # PostgreSQL uses a dedicated REPEATABLE READ READ ONLY snapshot transaction so inventory CTE,
-    # order status counts, and anomaly payment events share one consistent MVCC view.
+    # SKU CTE, order status counts, and anomaly payment events share one consistent MVCC view.
     from sqlalchemy.engine import Engine
     from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -1680,7 +2047,7 @@ async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
             ac_conn = await raw_conn.execution_options(isolation_level="AUTOCOMMIT")
             await ac_conn.exec_driver_sql("BEGIN DEFERRED")
             try:
-                snap_rows, counts, anomaly_rows = await _run_reads(ac_conn)
+                snap_rows, sku_rows, counts, anomaly_rows = await _run_reads(ac_conn)
             finally:
                 await ac_conn.exec_driver_sql("ROLLBACK")
     elif dialect_name == "postgresql" and not has_unflushed and isinstance(bind, Engine):
@@ -1691,11 +2058,11 @@ async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
                 postgresql_readonly=True,
             )
             try:
-                snap_rows, counts, anomaly_rows = await _run_reads(rr_conn)
+                snap_rows, sku_rows, counts, anomaly_rows = await _run_reads(rr_conn)
             finally:
                 await rr_conn.rollback()
     else:
-        snap_rows, counts, anomaly_rows = await _run_reads(db)
+        snap_rows, sku_rows, counts, anomaly_rows = await _run_reads(db)
 
     pending_cnt, paid_cnt, closed_cnt = counts
     tracked_count = 0
@@ -1728,11 +2095,38 @@ async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
                 )
             )
 
+    sku_mismatches: list[ReconcileSkuRow] = []
+    for srow in sku_rows:
+        sid = int(srow[0])
+        pid = int(srow[1])
+        scode = str(srow[2])
+        savail = int(srow[3] or 0)
+        sresv = int(srow[4] or 0)
+        ssold = int(srow[5] or 0)
+        ser = int(srow[6] or 0)
+        ses = int(srow[7] or 0)
+        if not ((sresv == ser) and (ssold == ses) and savail >= 0):
+            sku_mismatches.append(
+                ReconcileSkuRow(
+                    sku_id=sid,
+                    product_id=pid,
+                    sku_code=scode,
+                    available=savail,
+                    reserved=sresv,
+                    sold=ssold,
+                    expected_reserved=ser,
+                    expected_sold=ses,
+                    balanced=False,
+                )
+            )
+
     return ReconcileReportOut(
         checked_at=_iso_utc(_utc_now_naive()) or "",
-        all_inventory_balanced=len(mismatches) == 0,
+        all_inventory_balanced=(len(mismatches) == 0 and len(sku_mismatches) == 0),
         mismatched_products=mismatches,
         tracked_products_count=tracked_count,
+        tracked_skus_count=len(sku_rows),
+        sku_mismatches=sku_mismatches,
         pending_orders_count=pending_cnt,
         paid_orders_count=paid_cnt,
         cancelled_or_timeout_orders_count=closed_cnt,

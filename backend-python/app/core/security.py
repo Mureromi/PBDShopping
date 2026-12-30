@@ -7,13 +7,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
-from fastapi import Depends
+from fastapi import Depends, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 
 from app.core.config import get_settings
-from app.core.exceptions import ForbiddenError, UnauthorizedError
+from app.core.exceptions import AppError, ForbiddenError, UnauthorizedError
 
 password_hasher = PasswordHash((Argon2Hasher(),))
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -71,6 +71,8 @@ class AuthenticatedUser:
     username: str
     role: str  # customer | merchant | admin
     raw_claims: dict[str, Any]
+    account_user_id: int | None = None
+    roles: tuple[str, ...] = ()
 
     @property
     def customer_id(self) -> int | None:
@@ -90,6 +92,8 @@ def create_access_token(
     username: str,
     user_type: str,
     user_id: int,
+    account_user_id: int | None = None,
+    roles: list[str] | tuple[str, ...] | None = None,
     expires_minutes: int | None = None,
 ) -> str:
     settings = get_settings()
@@ -107,6 +111,10 @@ def create_access_token(
         "nbf": int(now.timestamp()),
         "exp": int(expire.timestamp()),
     }
+    if account_user_id is not None:
+        payload["uid"] = int(account_user_id)
+    if roles:
+        payload["roles"] = sorted({str(r).lower() for r in roles})
     if role == "customer":
         payload["customerId"] = user_id
     elif role == "merchant":
@@ -148,11 +156,81 @@ def decode_access_token(token: str) -> AuthenticatedUser:
     if uid is None:
         raise UnauthorizedError("令牌缺少用户标识")
 
+    raw_account_uid = claims.get("uid")
+    raw_roles = claims.get("roles")
+    roles_tuple = (
+        tuple(str(r).lower() for r in raw_roles if r)
+        if isinstance(raw_roles, list)
+        else (role,)
+    )
     return AuthenticatedUser(
         user_id=int(uid),
         username=username,
         role=role,
         raw_claims=claims,
+        account_user_id=int(raw_account_uid) if raw_account_uid is not None else None,
+        roles=roles_tuple,
+    )
+
+
+async def _verify_active_principal(db, user: AuthenticatedUser) -> AuthenticatedUser:
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from app.models.entities import User
+
+    u_row: User | None = None
+    if user.account_user_id is not None:
+        stmt = (
+            select(User)
+            .where(User.user_id == user.account_user_id)
+            .options(selectinload(User.roles))
+        )
+        u_row = (await db.execute(stmt)).scalar_one_or_none()
+    elif user.role == "customer":
+        u_row = (
+            await db.execute(
+                select(User)
+                .where(User.legacy_customer_id == user.user_id)
+                .options(selectinload(User.roles))
+            )
+        ).scalar_one_or_none()
+    elif user.role == "merchant":
+        u_row = (
+            await db.execute(
+                select(User)
+                .where(User.legacy_merchant_id == user.user_id)
+                .options(selectinload(User.roles))
+            )
+        ).scalar_one_or_none()
+    elif user.role == "admin":
+        u_row = (
+            await db.execute(
+                select(User)
+                .where(User.legacy_admin_id == user.user_id)
+                .options(selectinload(User.roles))
+            )
+        ).scalar_one_or_none()
+
+    if u_row is None:
+        # Legacy-only account without unified users row (kept for backward compatibility)
+        return user
+    if u_row.status != "ACTIVE":
+        raise AppError(
+            code="ACCOUNT_DISABLED",
+            message=f"账号当前状态为 {u_row.status}，访问已被拒绝",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    active_roles = tuple(sorted({r.role_code for r in (u_row.roles or [])}))
+    if user.role not in active_roles:
+        raise UnauthorizedError("账号角色已变更，请重新登录")
+    return AuthenticatedUser(
+        user_id=user.user_id,
+        username=user.username,
+        role=user.role,
+        raw_claims=user.raw_claims,
+        account_user_id=int(u_row.user_id),
+        roles=active_roles,
     )
 
 
@@ -161,7 +239,11 @@ async def get_current_user(
 ) -> AuthenticatedUser:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise UnauthorizedError("请先登录")
-    return decode_access_token(credentials.credentials)
+    user = decode_access_token(credentials.credentials)
+    from app.core.database import get_session_factory
+
+    async with get_session_factory()() as db:
+        return await _verify_active_principal(db, user)
 
 
 async def get_optional_user(
@@ -170,8 +252,15 @@ async def get_optional_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         return None
     try:
-        return decode_access_token(credentials.credentials)
+        user = decode_access_token(credentials.credentials)
     except UnauthorizedError:
+        return None
+    try:
+        from app.core.database import get_session_factory
+
+        async with get_session_factory()() as db:
+            return await _verify_active_principal(db, user)
+    except AppError:
         return None
 
 

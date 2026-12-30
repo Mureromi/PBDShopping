@@ -14,6 +14,7 @@ class OrderPreviewRequest(BaseModel):
 class OrderPreviewItemOut(BaseModel):
     cart_item_id: int
     product_id: int
+    sku_id: int | None = None
     merchant_id: int | None = None
     product_name: str
     selected_options: str | None = None
@@ -55,6 +56,7 @@ class ExpectedOrderItem(BaseModel):
 
     cart_item_id: int = Field(gt=0)
     product_id: int = Field(gt=0)
+    sku_id: int | None = Field(default=None, gt=0)
     merchant_id: int | None = Field(default=None, gt=0)
     quantity: int = Field(ge=1, le=99)
     unit_price_cents: int = Field(ge=0)
@@ -68,12 +70,15 @@ class OrderCreateRequest(BaseModel):
     cart_item_ids: list[int] = Field(min_length=1, max_length=50)
     expected_total_cents: int | None = Field(default=None, ge=0)
     expected_items: list[ExpectedOrderItem] | None = Field(default=None, max_length=50)
-    item_quantities: list[OrderCreateItemOverride] | None = Field(default=None)
+    item_quantities: list[OrderCreateItemOverride] | None = None
+    shipping_address_id: int | None = Field(default=None, gt=0)
 
 
 class OrderItemOut(BaseModel):
     order_item_id: int
     product_id: int
+    sku_id: int | None = None
+    sku_spec_snapshot: dict[str, str] | None = None
     product_name: str
     quantity: int
     unit_price: str
@@ -112,6 +117,8 @@ class OrderOut(BaseModel):
     status: str  # PENDING | PAID | CANCELLED | CLOSED_TIMEOUT
     total: str
     total_cents: int
+    shipping_address_id: int | None = None
+    shipping_address_snapshot: dict[str, object] | None = None
     expires_at: str | None = None
     paid_at: str | None = None
     closing_at: str | None = None
@@ -176,11 +183,25 @@ class ReconcileProductRow(BaseModel):
     balanced: bool
 
 
+class ReconcileSkuRow(BaseModel):
+    sku_id: int
+    product_id: int
+    sku_code: str
+    available: int
+    reserved: int
+    sold: int
+    expected_reserved: int
+    expected_sold: int
+    balanced: bool
+
+
 class ReconcileReportOut(BaseModel):
     checked_at: str
     all_inventory_balanced: bool
     mismatched_products: list[ReconcileProductRow]
     tracked_products_count: int
+    tracked_skus_count: int = 0
+    sku_mismatches: list[ReconcileSkuRow] = Field(default_factory=list)
     pending_orders_count: int
     paid_orders_count: int
     cancelled_or_timeout_orders_count: int

@@ -1,24 +1,34 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.exceptions import NotFoundError
+from app.core.security import AuthenticatedUser, require_merchant
 from app.modules.catalog.schemas import (
     CategoryV1Response,
     LegacyProductInfo,
     ProductDetailV1Response,
+    ProductSkuV1,
     ProductSummaryV1Response,
+    SkuCreateRequest,
+    SkuUpdateRequest,
+    SpecSearchRequest,
 )
 from app.modules.catalog.service import (
+    create_merchant_sku,
     get_product_by_id,
     get_products_by_category,
+    get_sku_detail,
     legacy_search_products_by_name,
     list_categories_with_counts,
+    list_product_skus,
+    search_skus_by_specs,
     to_legacy_product,
     to_v1_detail,
     to_v1_summary,
+    update_merchant_sku,
 )
 
 # Legacy compatibility routes preserving original GET response shapes.
@@ -84,3 +94,57 @@ async def v1_get_product_detail(
     if product is None:
         raise NotFoundError("商品不存在")
     return to_v1_detail(product)
+
+
+@v1_router.get("/products/{product_id}/skus", response_model=list[ProductSkuV1])
+async def v1_list_product_skus(
+    product_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> list[ProductSkuV1]:
+    return await list_product_skus(db, product_id)
+
+
+@v1_router.get("/skus/{sku_id}", response_model=ProductSkuV1)
+async def v1_get_sku_detail(
+    sku_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> ProductSkuV1:
+    return await get_sku_detail(db, sku_id)
+
+
+@v1_router.post("/skus/search-by-specs", response_model=list[ProductSkuV1])
+async def v1_search_skus_by_specs(
+    req: SpecSearchRequest,
+    db: AsyncSession = Depends(get_db),
+) -> list[ProductSkuV1]:
+    return await search_skus_by_specs(db, req)
+
+
+# Merchant SPU/SKU management routes.
+merchant_catalog_router = APIRouter(prefix="/api/v1/merchant", tags=["merchant-catalog-v1"])
+
+
+@merchant_catalog_router.post(
+    "/products/{product_id}/skus",
+    response_model=ProductSkuV1,
+    status_code=status.HTTP_201_CREATED,
+)
+async def merchant_create_sku(
+    product_id: int,
+    req: SkuCreateRequest,
+    user: AuthenticatedUser = Depends(require_merchant),
+    db: AsyncSession = Depends(get_db),
+) -> ProductSkuV1:
+    assert user.merchant_id is not None
+    return await create_merchant_sku(db, merchant_id=user.merchant_id, product_id=product_id, req=req)
+
+
+@merchant_catalog_router.put("/skus/{sku_id}", response_model=ProductSkuV1)
+async def merchant_update_sku(
+    sku_id: int,
+    req: SkuUpdateRequest,
+    user: AuthenticatedUser = Depends(require_merchant),
+    db: AsyncSession = Depends(get_db),
+) -> ProductSkuV1:
+    assert user.merchant_id is not None
+    return await update_merchant_sku(db, merchant_id=user.merchant_id, sku_id=sku_id, req=req)

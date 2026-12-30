@@ -1,6 +1,6 @@
 """Strict same-DB schema and seed verification for PBDShopping (SQLite and PostgreSQL 16 + pgvector).
 
-Exits non-zero on any missing table, missing column, missing UNIQUE index,
+Exits non-zero on any missing table, missing column, missing UNIQUE/GIN/partial index,
 wrong Alembic revision, missing pgvector extension, unsynced PG sequence, or unexpected seed count.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-EXPECTED_REVISION = "b7c9e2f4a108"
+EXPECTED_REVISION = "c4e8a91d2f07"
 EXPECTED_TABLES = (
     "alembic_version",
     "admin",
@@ -28,17 +28,22 @@ EXPECTED_TABLES = (
     "inventory",
     "logisticsinfo",
     "merchant",
+    "merchant_profiles",
     "orderitem",
     "orders",
     "payment",
     "payment_event",
     "policy_chunk",
     "product",
+    "product_skus",
     "product_spec",
     "productcategory",
     "productimage",
     "returnexchange",
     "review",
+    "user_addresses",
+    "user_roles",
+    "users",
 )
 EXPECTED_EXACT_COUNTS = {
     "productcategory": 10,
@@ -47,7 +52,11 @@ EXPECTED_EXACT_COUNTS = {
 }
 EXPECTED_MIN_COUNTS = {
     "merchant": 3,
+    "merchant_profiles": 3,
     "customer": 2,
+    "users": 6,
+    "user_roles": 6,
+    "product_skus": 200,
     "policy_chunk": 4,
 }
 PG_SEQUENCE_CHECKS = (
@@ -58,6 +67,10 @@ PG_SEQUENCE_CHECKS = (
     ("product", "ProductID"),
     ("productimage", "ProductImageID"),
     ("product_spec", "spec_id"),
+    ("users", "user_id"),
+    ("user_roles", "id"),
+    ("user_addresses", "address_id"),
+    ("product_skus", "sku_id"),
 )
 
 
@@ -184,6 +197,9 @@ async def verify_postgres_db(database_url: str) -> dict:
         "idx_orders_customer_order_id_present": False,
         "idx_orders_pending_expires_pg_present": False,
         "idx_product_active_cat_price_present": False,
+        "idx_product_skus_spec_gin_present": False,
+        "uq_user_addresses_one_default_pg_present": False,
+        "uq_product_skus_one_default_pg_present": False,
         "idempotency_has_payload": False,
         "sequences": {},
         "ok": False,
@@ -290,7 +306,6 @@ async def verify_postgres_db(database_url: str) -> dict:
                 if not has_order_no:
                     errors.append("Missing required column: orders.OrderNo")
 
-            # Inspect indexes via pg_indexes & pg_index for exact column/uniqueness verification
             idx_rows = (
                 await conn.execute(
                     text(
@@ -316,13 +331,11 @@ async def verify_postgres_db(database_url: str) -> dict:
 
             order_idxs = idx_by_table.get("orders", [])
             order_no_uq = [
-                name
-                for name, is_uq, idef in order_idxs
-                if is_uq and '("OrderNo")' in idef
+                name for name, is_uq, idef in order_idxs if is_uq and '("OrderNo")' in idef
             ]
             result["orders_order_no_unique_indexes"] = order_no_uq
             if not order_no_uq:
-                errors.append("Missing UNIQUE index on orders(\"OrderNo\")")
+                errors.append('Missing UNIQUE index on orders("OrderNo")')
 
             redundant_present = any(name == "idx_orders_customer_order_id" for name, _, _ in order_idxs)
             result["idx_orders_customer_order_id_present"] = redundant_present
@@ -336,9 +349,7 @@ async def verify_postgres_db(database_url: str) -> dict:
 
             cart_idxs = idx_by_table.get("cartitem", [])
             cart_tok_uq = [
-                name
-                for name, is_uq, idef in cart_idxs
-                if is_uq and "(item_token)" in idef
+                name for name, is_uq, idef in cart_idxs if is_uq and "(item_token)" in idef
             ]
             result["cartitem_item_token_unique_indexes"] = cart_tok_uq
             if len(cart_tok_uq) != 1:
@@ -351,6 +362,32 @@ async def verify_postgres_db(database_url: str) -> dict:
             result["idx_product_active_cat_price_present"] = prod_comp_present
             if not prod_comp_present:
                 errors.append("Missing P1.1 composite index idx_product_active_cat_price on product")
+
+            sku_idxs = idx_by_table.get("product_skus", [])
+            sku_gin_present = any(
+                name == "idx_product_skus_spec_gin" and "USING gin" in idef
+                for name, _, idef in sku_idxs
+            )
+            result["idx_product_skus_spec_gin_present"] = sku_gin_present
+            if not sku_gin_present:
+                errors.append("Missing P1.2 GIN index idx_product_skus_spec_gin on product_skus")
+
+            sku_def_uq = any(
+                name == "uq_product_skus_one_default_pg" and is_uq
+                for name, is_uq, _ in sku_idxs
+            )
+            result["uq_product_skus_one_default_pg_present"] = sku_def_uq
+            if not sku_def_uq:
+                errors.append("Missing P1.2 partial unique index uq_product_skus_one_default_pg on product_skus")
+
+            addr_idxs = idx_by_table.get("user_addresses", [])
+            addr_def_uq = any(
+                name == "uq_user_addresses_one_default_pg" and is_uq
+                for name, is_uq, _ in addr_idxs
+            )
+            result["uq_user_addresses_one_default_pg_present"] = addr_def_uq
+            if not addr_def_uq:
+                errors.append("Missing P1.2 partial unique index uq_user_addresses_one_default_pg on user_addresses")
 
             for tbl, pk_col in PG_SEQUENCE_CHECKS:
                 if tbl not in table_set:
@@ -429,6 +466,7 @@ def main() -> int:
             print(f"  postgres_major: {res['server_major_version']} | pgvector: {res['pgvector_version']}")
             print(f"  orders partial idx: {res['idx_orders_pending_expires_pg_present']}")
             print(f"  product composite idx: {res['idx_product_active_cat_price_present']}")
+            print(f"  sku GIN idx: {res['idx_product_skus_spec_gin_present']}")
             print(f"  sequences: { {k: v['synced'] for k, v in res['sequences'].items()} }")
         else:
             print(f"  db_file: {res['db_name']}")
