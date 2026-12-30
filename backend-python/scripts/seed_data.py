@@ -6,7 +6,7 @@ import random
 from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 
 from app.core.config import get_settings
 from app.core.database import dispose_engine, get_session_factory, init_db_engine
@@ -542,6 +542,9 @@ async def _seed_with_existing_engine() -> dict[str, int]:
                     )
                 )
 
+        if db.get_bind().dialect.name == "postgresql":
+            await _sync_postgres_sequences(db)
+
     async with session_factory() as db:
         counts = {
             "categories": int((await db.execute(select(func.count(ProductCategory.category_id)))).scalar_one()),
@@ -558,6 +561,30 @@ async def _seed_with_existing_engine() -> dict[str, int]:
         counts["missing_image_products"] = counts["products"] - counts["images"]
 
     return counts
+
+
+_PG_SERIAL_TABLES: tuple[tuple[str, str], ...] = (
+    ("admin", "AdminID"),
+    ("merchant", "MerchantID"),
+    ("customer", "CustomerID"),
+    ("productcategory", "CategoryID"),
+    ("product", "ProductID"),
+    ("productimage", "ProductImageID"),
+    ("product_spec", "spec_id"),
+)
+
+
+async def _sync_postgres_sequences(db) -> None:
+    """Synchronize PostgreSQL serial sequences after explicit-PK demo seeding."""
+    for table_name, pk_col in _PG_SERIAL_TABLES:
+        await db.execute(
+            text(
+                f'SELECT setval('
+                f"pg_get_serial_sequence('{table_name}', '{pk_col}'), "
+                f'COALESCE((SELECT MAX("{pk_col}") FROM "{table_name}"), 1), '
+                f'true)'
+            )
+        )
 
 
 if __name__ == "__main__":

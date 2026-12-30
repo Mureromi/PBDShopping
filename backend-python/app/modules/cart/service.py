@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import secrets
 import weakref
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 from fastapi import status
 from sqlalchemy import and_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -35,6 +37,16 @@ def _get_confirm_write_lock() -> asyncio.Lock:
         lock = asyncio.Lock()
         _confirm_locks_by_loop[loop] = lock
     return lock
+
+
+@asynccontextmanager
+async def _maybe_sqlite_confirm_lock(db: AsyncSession):
+    """Acquire per-loop asyncio.Lock ONLY on SQLite; PostgreSQL uses atomic CAS and row locks."""
+    if db.get_bind().dialect.name == "sqlite":
+        async with _get_confirm_write_lock():
+            yield
+    else:
+        yield
 
 
 def _utc_now_naive() -> datetime:
@@ -419,7 +431,7 @@ async def confirm_cart_addition(
     - Expired, cancelled, tampered, mismatched user/session, price change, delist, or insufficient stock
       -> NEVER writes to cartitem; returns explicit reason and fresh_preview_required=True.
     """
-    async with _get_confirm_write_lock():
+    async with _maybe_sqlite_confirm_lock(db):
         conf = (
             await db.execute(select(CartConfirmation).where(CartConfirmation.token == token))
         ).scalar_one_or_none()
@@ -601,13 +613,12 @@ async def confirm_cart_addition(
                 },
             )
 
-        existing = (
-            await db.execute(
-                select(CartItem).where(
-                    and_(CartItem.customer_id == customer_id, CartItem.product_id == conf.product_id)
-                )
-            )
-        ).scalar_one_or_none()
+        cart_item_stmt = select(CartItem).where(
+            and_(CartItem.customer_id == customer_id, CartItem.product_id == conf.product_id)
+        )
+        if db.get_bind().dialect.name != "sqlite":
+            cart_item_stmt = cart_item_stmt.with_for_update()
+        existing = (await db.execute(cart_item_stmt)).scalar_one_or_none()
         curr_qty = int(existing.quantity) if existing else 0
         final_qty = curr_qty + int(conf.quantity)
         available = prod.inventory.available if prod.inventory else 0
@@ -635,17 +646,64 @@ async def confirm_cart_addition(
                 },
             )
 
-        # Write cart item atomically
+        # Write cart item atomically (savepoint guards concurrent first-time insert on PostgreSQL)
         if existing is None:
-            cart_item = CartItem(
-                customer_id=customer_id,
-                product_id=conf.product_id,
-                quantity=final_qty,
-                selected_options=conf.selected_options,
-            )
-            db.add(cart_item)
-            await db.flush()
-            cart_item_id = cart_item.cart_item_id
+            try:
+                async with db.begin_nested():
+                    cart_item = CartItem(
+                        customer_id=customer_id,
+                        product_id=conf.product_id,
+                        quantity=final_qty,
+                        selected_options=conf.selected_options,
+                    )
+                    db.add(cart_item)
+                    await db.flush()
+                    cart_item_id = cart_item.cart_item_id
+            except IntegrityError as exc:
+                raw_err = str(getattr(exc, "orig", exc)).lower()
+                is_cart_dup = any(
+                    k in raw_err for k in ("unique constraint", "duplicate key", "duplicate entry")
+                ) and any(
+                    tok in raw_err for tok in ("idx_cart_product", "cartitem.customerid")
+                )
+                if not is_cart_dup:
+                    raise
+                raced_stmt = select(CartItem).where(
+                    and_(CartItem.customer_id == customer_id, CartItem.product_id == conf.product_id)
+                )
+                if db.get_bind().dialect.name != "sqlite":
+                    raced_stmt = raced_stmt.with_for_update()
+                existing = (await db.execute(raced_stmt)).scalar_one()
+                curr_qty = int(existing.quantity)
+                final_qty = curr_qty + int(conf.quantity)
+                if available < final_qty:
+                    await db.execute(
+                        update(CartConfirmation)
+                        .where(CartConfirmation.confirmation_id == conf.confirmation_id)
+                        .values(status="REJECTED", reason_code="OUT_OF_STOCK", consumed_at=None)
+                    )
+                    await db.commit()
+                    raise AppError(
+                        code="OUT_OF_STOCK",
+                        message=(
+                            f"商品库存不足（当前可售 {available} 件，购物车已有 {curr_qty} 件，"
+                            f"无法再加 {conf.quantity} 件），请重新生成预览"
+                        ),
+                        status_code=status.HTTP_409_CONFLICT,
+                        details={
+                            "fresh_preview_required": True,
+                            "reason_code": "OUT_OF_STOCK",
+                            "available": available,
+                            "current_cart_quantity": curr_qty,
+                            "requested": conf.quantity,
+                        },
+                    ) from None
+                existing.quantity = final_qty
+                existing.item_token = secrets.token_hex(16)
+                if conf.selected_options:
+                    existing.selected_options = conf.selected_options
+                await db.flush()
+                cart_item_id = existing.cart_item_id
         else:
             existing.quantity = final_qty
             existing.item_token = secrets.token_hex(16)
@@ -687,7 +745,7 @@ async def cancel_cart_confirmation(
     token: str,
     session_id: str | None = None,
 ) -> CartConfirmPreviewOut:
-    async with _get_confirm_write_lock():
+    async with _maybe_sqlite_confirm_lock(db):
         conf = (
             await db.execute(select(CartConfirmation).where(CartConfirmation.token == token))
         ).scalar_one_or_none()

@@ -505,7 +505,9 @@ async def test_p04_alembic_upgrade_from_all_three_starting_states(tmp_path: Path
                 cart_uq_idxs.append(idx_row[1])
     con2.close()
 
-    assert rev == "a25e7f1c4d36"
+    from scripts.verify_schema import EXPECTED_REVISION
+
+    assert rev == EXPECTED_REVISION
     assert "idx_orders_customer_order_id" not in order_idxs
     assert "item_token" in cart_cols and int(cart_cols["item_token"][3]) == 1  # NOT NULL
     assert isinstance(tok_val, str) and len(tok_val) >= 16
@@ -526,4 +528,4 @@ async def test_p04_alembic_upgrade_from_all_three_starting_states(tmp_path: Path
     con3 = sqlite3.connect(db_file)
     rev3 = con3.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     con3.close()
-    assert rev3 == "a25e7f1c4d36"
+    assert rev3 == EXPECTED_REVISION

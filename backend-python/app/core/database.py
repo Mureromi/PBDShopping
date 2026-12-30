@@ -65,6 +65,17 @@ def build_engine(database_url: str | None = None, echo: bool | None = None) -> A
     kwargs: dict = {"echo": sql_echo, "pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"timeout": 30}
+    elif url.startswith("postgresql"):
+        kwargs["pool_size"] = settings.db_pool_size
+        kwargs["max_overflow"] = settings.db_max_overflow
+        kwargs["pool_timeout"] = settings.db_pool_timeout
+        kwargs["pool_recycle"] = settings.db_pool_recycle
+        kwargs["connect_args"] = {
+            "server_settings": {
+                "application_name": "pbd-shopping-api",
+                "statement_timeout": str(settings.db_statement_timeout_ms),
+            }
+        }
     else:
         kwargs["pool_size"] = 10
         kwargs["max_overflow"] = 20
@@ -72,6 +83,7 @@ def build_engine(database_url: str | None = None, echo: bool | None = None) -> A
     engine = create_async_engine(url, **kwargs)
 
     if url.startswith("sqlite"):
+
         @event.listens_for(engine.sync_engine, "connect")
         def _set_sqlite_pragma(dbapi_conn, _connection_record):
             cursor = dbapi_conn.cursor()
@@ -79,6 +91,11 @@ def build_engine(database_url: str | None = None, echo: bool | None = None) -> A
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA busy_timeout=30000")
             cursor.close()
+
+    # Note: Do NOT call pgvector.asyncpg.register_vector on SQLAlchemy asyncpg connections.
+    # pgvector.sqlalchemy.Vector binds/parses text representations ("[...]") which clash with
+    # asyncpg's custom binary codec (which expects raw list/ndarray). Raw asyncpg callers may
+    # call register_vector directly on their own connection.
 
     return engine
 
@@ -125,9 +142,9 @@ async def create_all_tables() -> None:
 
 
 async def check_db_ready() -> tuple[bool, dict[str, str | int | bool]]:
-    """Verify database connectivity, migration table, and SQLite foreign keys pragma."""
+    """Verify database connectivity, migration table, and dialect-specific requirements."""
     settings = get_settings()
-    dialect = "sqlite" if settings.is_sqlite else "mysql"
+    dialect = settings.db_dialect
     try:
         engine = get_engine()
         async with engine.connect() as conn:
@@ -145,6 +162,19 @@ async def check_db_ready() -> tuple[bool, dict[str, str | int | bool]]:
                 info["foreign_keys_enabled"] = bool(fk_val == 1)
                 info["sqlite_version"] = str(sqlite_ver)
                 if fk_val != 1:
+                    return False, info
+            elif settings.is_postgres:
+                pg_ver = (await conn.execute(text("SELECT version()"))).scalar()
+                ext_ver = (
+                    await conn.execute(
+                        text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+                    )
+                ).scalar()
+                info["postgres_version"] = str(pg_ver)
+                info["pgvector_enabled"] = ext_ver is not None
+                if ext_ver is not None:
+                    info["pgvector_version"] = str(ext_ver)
+                if ext_ver is None:
                     return False, info
             if not version_row:
                 return False, info

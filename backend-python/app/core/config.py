@@ -35,8 +35,14 @@ class Settings(BaseSettings):
     ]
 
     # Default: file-based SQLite at a stable path under backend-python/data/pbd_shopping.db.
+    # For v2 PostgreSQL 16 + pgvector, set DATABASE_URL=postgresql+asyncpg://...
     database_url: str = DEFAULT_DATABASE_URL
     db_echo: bool = False
+    db_pool_size: int = 20
+    db_max_overflow: int = 30
+    db_pool_timeout: int = 30
+    db_pool_recycle: int = 1800
+    db_statement_timeout_ms: int = 15000
     auto_migrate: bool = True
     auto_seed_demo: bool = True
 
@@ -106,6 +112,18 @@ class Settings(BaseSettings):
         return self.database_url.startswith("sqlite")
 
     @property
+    def is_postgres(self) -> bool:
+        return self.database_url.startswith("postgresql")
+
+    @property
+    def db_dialect(self) -> str:
+        if self.is_sqlite:
+            return "sqlite"
+        if self.is_postgres:
+            return "postgresql"
+        return "mysql"
+
+    @property
     def sqlite_path(self) -> Path | None:
         if not self.database_url.startswith("sqlite+aiosqlite:///"):
             return None
@@ -118,6 +136,8 @@ class Settings(BaseSettings):
     def sync_database_url(self) -> str:
         if self.database_url.startswith("sqlite+aiosqlite://"):
             return self.database_url.replace("sqlite+aiosqlite://", "sqlite://", 1)
+        if self.database_url.startswith("postgresql+asyncpg://"):
+            return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
         if self.database_url.startswith("mysql+asyncmy://"):
             return self.database_url.replace("mysql+asyncmy://", "mysql+pymysql://", 1)
         return self.database_url

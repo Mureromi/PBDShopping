@@ -16,7 +16,6 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
-    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -87,6 +86,7 @@ class Product(Base):
     __table_args__ = (
         CheckConstraint('"Price" >= 0', name="ck_product_price_non_neg"),
         CheckConstraint('"Version" >= 1', name="ck_product_version_pos"),
+        Index("idx_product_active_cat_price", "IsActive", "CategoryID", "Price"),
     )
 
     product_id: Mapped[int] = mapped_column("ProductID", Integer, primary_key=True, autoincrement=True)
@@ -189,7 +189,7 @@ class CartItem(Base):
     __tablename__ = "cartitem"
     __table_args__ = (
         UniqueConstraint("CustomerID", "ProductID", name="idx_cart_product"),
-        CheckConstraint("Quantity > 0", name="cartitem_chk_1"),
+        CheckConstraint('"Quantity" > 0', name="cartitem_chk_1"),
     )
 
     cart_item_id: Mapped[int] = mapped_column("CartItemID", Integer, primary_key=True, autoincrement=True)
@@ -208,7 +208,6 @@ class CartItem(Base):
         unique=True,
         index=True,
         default=lambda: secrets.token_hex(16),
-        server_default=text("(lower(hex(randomblob(16))))"),
     )
     added_at: Mapped[datetime] = mapped_column("AddedAt", DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

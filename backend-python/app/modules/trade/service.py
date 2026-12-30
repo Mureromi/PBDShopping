@@ -5,6 +5,7 @@ import json
 import secrets
 import time
 import weakref
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -99,6 +100,16 @@ def _get_trade_write_lock() -> asyncio.Lock:
         lock = asyncio.Lock()
         _trade_locks_by_loop[loop] = lock
     return lock
+
+
+@asynccontextmanager
+async def _maybe_sqlite_write_lock(db: AsyncSession):
+    """Acquire per-loop asyncio.Lock ONLY on SQLite; PostgreSQL runs truly concurrently via MVCC/row locks."""
+    if db.get_bind().dialect.name == "sqlite":
+        async with _get_trade_write_lock():
+            yield
+    else:
+        yield
 
 
 def _utc_now_naive() -> datetime:
@@ -457,7 +468,7 @@ async def create_order_from_cart(
             )
         expected_by_cid = {int(it.cart_item_id): it for it in expected_items}
 
-    async with _get_trade_write_lock():
+    async with _maybe_sqlite_write_lock(db):
         # 1. Check idempotency key FIRST (before touching cart — works even after restart or cart removal!).
         existing_idem = (
             await db.execute(
@@ -661,27 +672,34 @@ async def create_order_from_cart(
                     or (exp.merchant_id is not None and ps.merchant_id != int(exp.merchant_id))
                     or ps.price_cents != int(exp.unit_price_cents)
                 ):
+                    mismatch_details = {
+                        "cart_item_id": cs.cart_item_id,
+                        "expected_item_token": str(exp.item_token).strip()
+                        if exp.item_token is not None
+                        else None,
+                        "actual_item_token": cs.item_token,
+                        "expected_product_id": int(exp.product_id),
+                        "actual_product_id": cs.product_id,
+                        "expected_quantity": int(exp.quantity),
+                        "actual_quantity": cs.eff_quantity,
+                        "expected_selected_options": _norm_selected_options(exp.selected_options)
+                        if exp.selected_options is not None
+                        else None,
+                        "actual_selected_options": cs.selected_options_norm or None,
+                        "expected_unit_price_cents": int(exp.unit_price_cents),
+                        "actual_unit_price_cents": ps.price_cents if ps is not None else None,
+                    }
+                    # Handle cross-worker race where winner committed AND user re-added reusing the same
+                    # CartItemID (with a new item_token) between our SELECT idem and SELECT cart reads.
+                    await db.rollback()
+                    replay_res = await _try_replay_idem_after_rollback()
+                    if replay_res is not None:
+                        return replay_res
                     raise AppError(
                         code="CHECKOUT_ITEM_MISMATCH",
                         message="购物车中的商品、规格、数量或单价已发生变化，原请求已拦截，请重新勾选并核价确认",
                         status_code=status.HTTP_409_CONFLICT,
-                        details={
-                            "cart_item_id": cs.cart_item_id,
-                            "expected_item_token": str(exp.item_token).strip()
-                            if exp.item_token is not None
-                            else None,
-                            "actual_item_token": cs.item_token,
-                            "expected_product_id": int(exp.product_id),
-                            "actual_product_id": cs.product_id,
-                            "expected_quantity": int(exp.quantity),
-                            "actual_quantity": cs.eff_quantity,
-                            "expected_selected_options": _norm_selected_options(exp.selected_options)
-                            if exp.selected_options is not None
-                            else None,
-                            "actual_selected_options": cs.selected_options_norm or None,
-                            "expected_unit_price_cents": int(exp.unit_price_cents),
-                            "actual_unit_price_cents": ps.price_cents if ps is not None else None,
-                        },
+                        details=mismatch_details,
                     )
 
         total_cents = 0
@@ -792,15 +810,19 @@ async def create_order_from_cart(
 
                 # (a2) Re-validate live Product state inside the write transaction so a price increase,
                 #      merchant change, or delist committed between initial read and write lock rolls back cleanly.
-                live_prod_stmt = select(
-                    Product.product_id,
-                    Product.merchant_id,
-                    Product.product_name,
-                    Product.price,
-                    Product.is_active,
-                ).where(Product.product_id.in_(sorted_pids))
+                live_prod_stmt = (
+                    select(
+                        Product.product_id,
+                        Product.merchant_id,
+                        Product.product_name,
+                        Product.price,
+                        Product.is_active,
+                    )
+                    .where(Product.product_id.in_(sorted_pids))
+                    .order_by(Product.product_id.asc())
+                )
                 if db.get_bind().dialect.name != "sqlite":
-                    live_prod_stmt = live_prod_stmt.with_for_update()
+                    live_prod_stmt = live_prod_stmt.with_for_update(read=True)
                 live_prods = {
                     int(row.product_id): row
                     for row in (await db.execute(live_prod_stmt)).all()
@@ -902,7 +924,13 @@ async def create_order_from_cart(
                     except IntegrityError as exc:
                         if (
                             _is_unique_violation_for(
-                                exc, tokens=("orders.orderno", "uq_orders_order_no", "orderno")
+                                exc,
+                                tokens=(
+                                    "orders.orderno",
+                                    "uq_orders_order_no",
+                                    "orders_orderno_key",
+                                    "orderno",
+                                ),
                             )
                             and order_no_attempt < max_order_no_attempts - 1
                         ):
@@ -1149,7 +1177,7 @@ async def mock_pay_order(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             ) from exc
 
-    async with _get_trade_write_lock():
+    async with _maybe_sqlite_write_lock(db):
         order = await db.get(Order, order_id, options=[raiseload(Order.items)])
         if order is None:
             raise NotFoundError("订单不存在")
@@ -1394,7 +1422,7 @@ async def cancel_customer_order(
     order_id: int,
     reason: str = "用户主动取消",
 ) -> OrderOut:
-    async with _get_trade_write_lock():
+    async with _maybe_sqlite_write_lock(db):
         order = await db.get(Order, order_id, options=[raiseload(Order.items)])
         if order is None:
             raise NotFoundError("订单不存在")
@@ -1461,7 +1489,7 @@ async def close_expired_orders(
     cursor_exp: object = None
     cursor_oid: int | None = None
 
-    async with _get_trade_write_lock():
+    async with _maybe_sqlite_write_lock(db):
         for _ in range(max(1, max_batches)):
             if is_sqlite:
                 stmt = (
@@ -1564,13 +1592,13 @@ _RECONCILE_SNAPSHOT_SQL = text(
     """
     WITH order_agg AS (
         SELECT
-            oi.ProductID AS product_id,
-            COALESCE(SUM(CASE WHEN o.Status = 'PENDING' THEN oi.Quantity ELSE 0 END), 0) AS expected_reserved,
-            COALESCE(SUM(CASE WHEN o.Status = 'PAID' THEN oi.Quantity ELSE 0 END), 0) AS expected_sold
+            oi."ProductID" AS product_id,
+            COALESCE(SUM(CASE WHEN o."Status" = 'PENDING' THEN oi."Quantity" ELSE 0 END), 0) AS expected_reserved,
+            COALESCE(SUM(CASE WHEN o."Status" = 'PAID' THEN oi."Quantity" ELSE 0 END), 0) AS expected_sold
         FROM orderitem oi
-        JOIN orders o ON o.OrderID = oi.OrderID
-        WHERE o.Status IN ('PENDING', 'PAID')
-        GROUP BY oi.ProductID
+        JOIN orders o ON o."OrderID" = oi."OrderID"
+        WHERE o."Status" IN ('PENDING', 'PAID')
+        GROUP BY oi."ProductID"
     ),
     all_pids AS (
         SELECT product_id FROM inventory
@@ -1579,20 +1607,20 @@ _RECONCILE_SNAPSHOT_SQL = text(
     )
     SELECT
         a.product_id,
-        COALESCE(p.ProductName, '商品 #' || a.product_id) AS product_name,
+        COALESCE(p."ProductName", '商品 #' || CAST(a.product_id AS TEXT)) AS product_name,
         CASE WHEN i.product_id IS NULL THEN 0 ELSE 1 END AS has_inventory,
         COALESCE(i.available, 0) AS available,
         COALESCE(i.reserved, 0) AS reserved,
         COALESCE(i.sold, 0) AS sold,
         COALESCE(oa.expected_reserved, 0) AS expected_reserved,
         COALESCE(oa.expected_sold, 0) AS expected_sold,
-        (SELECT COUNT(OrderID) FROM orders WHERE Status = 'PENDING') AS pending_cnt,
-        (SELECT COUNT(OrderID) FROM orders WHERE Status = 'PAID') AS paid_cnt,
-        (SELECT COUNT(OrderID) FROM orders WHERE Status IN ('CANCELLED', 'CLOSED_TIMEOUT')) AS closed_cnt
+        (SELECT COUNT("OrderID") FROM orders WHERE "Status" = 'PENDING') AS pending_cnt,
+        (SELECT COUNT("OrderID") FROM orders WHERE "Status" = 'PAID') AS paid_cnt,
+        (SELECT COUNT("OrderID") FROM orders WHERE "Status" IN ('CANCELLED', 'CLOSED_TIMEOUT')) AS closed_cnt
     FROM all_pids a
     LEFT JOIN inventory i ON i.product_id = a.product_id
     LEFT JOIN order_agg oa ON oa.product_id = a.product_id
-    LEFT JOIN product p ON p.ProductID = a.product_id
+    LEFT JOIN product p ON p."ProductID" = a.product_id
     ORDER BY a.product_id ASC
     """
 )
@@ -1612,7 +1640,7 @@ async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
         else:
             status_rows = (
                 await exec_target.execute(
-                    text("SELECT Status, COUNT(OrderID) FROM orders GROUP BY Status")
+                    text('SELECT "Status", COUNT("OrderID") FROM orders GROUP BY "Status"')
                 )
             ).all()
             status_counts = {str(st): int(cnt) for st, cnt in status_rows}
@@ -1640,6 +1668,8 @@ async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
 
     # SQLite's legacy sqlite3 isolation_level="" does NOT emit BEGIN for SELECT statements,
     # so multiple SELECTs run in autocommit unless we open an explicit DEFERRED read transaction.
+    # PostgreSQL uses a dedicated REPEATABLE READ READ ONLY snapshot transaction so inventory CTE,
+    # order status counts, and anomaly payment events share one consistent MVCC view.
     from sqlalchemy.engine import Engine
     from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -1653,6 +1683,17 @@ async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
                 snap_rows, counts, anomaly_rows = await _run_reads(ac_conn)
             finally:
                 await ac_conn.exec_driver_sql("ROLLBACK")
+    elif dialect_name == "postgresql" and not has_unflushed and isinstance(bind, Engine):
+        async_eng = AsyncEngine(bind)
+        async with async_eng.connect() as raw_conn:
+            rr_conn = await raw_conn.execution_options(
+                isolation_level="REPEATABLE READ",
+                postgresql_readonly=True,
+            )
+            try:
+                snap_rows, counts, anomaly_rows = await _run_reads(rr_conn)
+            finally:
+                await rr_conn.rollback()
     else:
         snap_rows, counts, anomaly_rows = await _run_reads(db)
 

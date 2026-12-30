@@ -406,7 +406,9 @@ async def test_p0_migration_upgrade_constraints_and_single_order_no_index(tmp_pa
     con2 = sqlite3.connect(up_db)
     con2.execute("PRAGMA foreign_keys=ON")
     rev = con2.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-    assert rev == "a25e7f1c4d36"
+    from scripts.verify_schema import EXPECTED_REVISION
+
+    assert rev == EXPECTED_REVISION
     # Legacy row preserved
     assert con2.execute("SELECT OrderNo, TotalPrice FROM orders WHERE OrderID=1").fetchone() == ("ORDKEEP1", 9900)
     # Exactly ONE UNIQUE index on orders(OrderNo) (duplicate ix_orders_OrderNo removed!)

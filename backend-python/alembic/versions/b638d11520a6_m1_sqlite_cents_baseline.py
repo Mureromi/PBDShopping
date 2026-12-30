@@ -10,9 +10,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
-
-
 
 # revision identifiers, used by Alembic.
 revision: str = 'b638d11520a6'
@@ -171,7 +170,7 @@ def upgrade() -> None:
     sa.Column('SelectedOptions', sa.String(length=255), nullable=True),
     sa.Column('AddedAt', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
     sa.Column('UpdatedAt', sa.DateTime(), server_default=sa.text('(CURRENT_TIMESTAMP)'), nullable=False),
-    sa.CheckConstraint('Quantity > 0', name='cartitem_chk_1'),
+    sa.CheckConstraint('"Quantity" > 0', name='cartitem_chk_1'),
     sa.ForeignKeyConstraint(['CustomerID'], ['customer.CustomerID'], ),
     sa.ForeignKeyConstraint(['ProductID'], ['product.ProductID'], ),
     sa.PrimaryKeyConstraint('CartItemID'),

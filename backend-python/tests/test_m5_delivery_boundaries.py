@@ -79,7 +79,9 @@ async def test_verify_schema_passes_and_fails_loudly_on_missing_index_or_column(
 
     ok_res = verify_sqlite_db(db_path)
     assert ok_res["ok"] is True, ok_res["errors"]
-    assert ok_res["revision"] == "a25e7f1c4d36"
+    from scripts.verify_schema import EXPECTED_REVISION
+
+    assert ok_res["revision"] == EXPECTED_REVISION
     assert ok_res["cartitem_has_item_token"] is True
     assert ok_res["idempotency_has_payload"] is True
     assert ok_res["counts"]["productcategory"] == 10

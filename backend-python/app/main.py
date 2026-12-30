@@ -62,7 +62,7 @@ async def _timeout_sweep_loop(interval_seconds: float) -> None:
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     setup_logging(settings.log_level)
-    dialect = "sqlite" if settings.is_sqlite else "mysql"
+    dialect = settings.db_dialect
 
     # Fail loudly if DB path is invalid/unwritable or Alembic migration fails.
     # Never silently switch to another database.
@@ -149,8 +149,8 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
-        version="0.5.4-p0",
-        description="拼宝东智能商城 FastAPI 后端（M5.3+P0：规格校验修复、服务端 TTL、幂等冲突保护、N+1 优化、SQL 聚合对账与 DB 约束加固）",
+        version="2.0.0-p1.1",
+        description="拼宝东智能商城 FastAPI 后端 v2（P1.1：PostgreSQL 16 + pgvector + asyncpg + Docker Compose + Alembic 迁移体系，保留 SQLite 兼容回退）",
         lifespan=lifespan,
     )
 
@@ -194,7 +194,7 @@ def create_app() -> FastAPI:
         return {
             "status": "ok",
             "service": settings.app_name,
-            "version": "0.5.4-p0-sqlite",
+            "version": f"2.0.0-p1.1-{settings.db_dialect}",
             "trace_id": trace_id_var.get(),
         }
 
@@ -206,7 +206,7 @@ def create_app() -> FastAPI:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content=error_payload(
                     "DATABASE_UNAVAILABLE",
-                    "数据库不可用、未完成迁移或外键未启用",
+                    "数据库不可用、未完成迁移或必要扩展/外键未就绪",
                     db_info,
                 ),
             )
