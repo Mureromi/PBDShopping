@@ -59,7 +59,7 @@ def _feature_bucket(token: str, dim: int) -> tuple[int, float]:
 
 
 class LocalDenseVectorIndex:
-    """Offline deterministic 128-dim dense vector index using TF-IDF weighted signed feature hashing.
+    """Offline deterministic 1024-dim dense vector index using TF-IDF weighted signed feature hashing.
 
     Zero downloads, zero external DB, zero paid API keys required.
     Clearly reports source='local_hashed_tfidf_dense' and version so benchmarks stay transparent.

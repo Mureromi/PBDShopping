@@ -42,7 +42,7 @@ chmod +x start.sh
      ./start.sh
      ```
    - *依赖告警说明*：`npm ci` 会提示上游旧依赖（如 `eslint@7`、`rimraf@3` 等）存在 `67` 项 npm audit 告警（含 `5` 项严重、`36` 项高危），当前仅用于本地离线演示，暂不盲目大版本升级，上线前需另行评估。
-5. 在稳定路径 `backend-python/data/pbd_shopping.db` 自动建表、执行 Alembic 迁移至 **`e03c5d8a2b14`**、导入合成演示数据（10 个分类 / 200 件商品 / 200 行库存 / 4 条演示政策）、构建本地检索索引并启动后台超时关单扫描任务（默认扫描间隔 `10.0s`，实际关单延迟为扫描周期 + 处理耗时，通常约 0–10 秒）。
+5. 在稳定路径 `backend-python/data/pbd_shopping.db` 自动建表、执行 Alembic 迁移至 **`a25e7f1c4d36`**、导入合成演示数据（10 个分类 / 200 件商品 / 200 行库存 / 4 条演示政策）、构建本地检索索引并启动后台超时关单扫描任务（默认扫描间隔 `10.0s`，实际关单延迟为扫描周期 + 处理耗时，通常约 0–10 秒）。
 
 ### 2. 安装完成后日常本地使用（无需联网、保留已有数据）
 
@@ -110,7 +110,7 @@ BACKEND_PORT=8010 FRONTEND_PORT=8090 ./start.sh
 ./start.sh verify-db ./backend-python/data/isolated/sandbox_demo.db
 ```
 
-校验项：`alembic_version = e03c5d8a2b14`、`productcategory = 10`、`product = 200`、`inventory = 200`、`inventory.sold`、`orders.OrderNo`、`orders(OrderNo)` 的 `UNIQUE` 索引，以及 `idempotency_key.request_payload_json`。任一缺失均以非零退出码明确报错。
+校验项：`alembic_version = a25e7f1c4d36`、`productcategory = 10`、`product = 200`、`inventory = 200`、`inventory.sold`、`cartitem.item_token`、`orders.OrderNo`、`orders(OrderNo)` 的 `UNIQUE` 索引，以及 `idempotency_key.request_payload_json`。任一缺失均以非零退出码明确报错。
 
 ### 2. 重置隔离演示库（严格范围与归属保护，不会误删默认库或其他文件）
 
@@ -135,12 +135,12 @@ DEMO_DB_PATH=./backend-python/data/isolated/sandbox_demo.db ./start.sh
 ```bash
 # 后端代码检查与全量测试（4 项历史 MySQL 测试在 SQLite 模式下按预期跳过）
 cd backend-python
-uv run ruff check app scripts tests alembic/env.py alembic/versions/c81a9f2d4e11_m3_cart_confirm_fields.py alembic/versions/d92b4c7f1a03_m4_inventory_sold_and_order_no.py alembic/versions/e03c5d8a2b14_m51_idempotency_payload.py
+uv run ruff check app scripts tests alembic/env.py alembic/versions/c81a9f2d4e11_m3_cart_confirm_fields.py alembic/versions/d92b4c7f1a03_m4_inventory_sold_and_order_no.py alembic/versions/e03c5d8a2b14_m51_idempotency_payload.py alembic/versions/f14d6e9b3c25_p0_constraints_and_index_cleanup.py alembic/versions/a25e7f1c4d36_p04_cart_token_and_drop_redundant_index.py
 uv run pytest -v
 
-# 前端 Lint 与默认生产构建（默认构建通过 @demo-routes alias 裁剪演示路由与分包）
+# 前端 Lint 与生产构建
 cd ../frontend/project
-npx vue-cli-service lint --no-fix src/main.js src/router/index.js src/router/demoRoutes.enabled.js src/router/demoRoutes.disabled.js src/services/api.js src/views/Buyer/DemoBuyerView.vue src/views/Buyer/AiAssistantView.vue
+npx vue-cli-service lint --no-fix src/utils/orderGuard.js src/views/Buyer/CheckoutView.vue src/views/Buyer/AiAssistantView.vue src/main.js src/router/index.js src/services/api.js
 npm run build
 ```
 
@@ -155,4 +155,4 @@ npm run build
 | 页面提示「订单已过期」 | 订单超过有效期未支付 | 系统已自动关闭并释放一次预留库存，如需购买请重新下单 |
 | `npm ci` 安装失败 | 锁文件或镜像兼容问题 | 可设置 `NPM_REGISTRY` 或使用 `npm install --no-package-lock --legacy-peer-deps` |
 
-更多演进记录、架构图、M5.3 整改证据与已知限制见 [docs/M5.3_ACCEPTANCE.md](docs/M5.3_ACCEPTANCE.md)。
+更多演进记录、架构图、M5.3 整改证据与已知限制见 [docs/M5.3_ACCEPTANCE.md](docs/M5.3_ACCEPTANCE.md)；本分支 P0/P0.3 修复与实测数据见 [docs/P0_OPTIMIZATION_REPORT.md](docs/P0_OPTIMIZATION_REPORT.md)。

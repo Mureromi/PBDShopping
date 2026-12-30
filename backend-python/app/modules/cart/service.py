@@ -172,6 +172,7 @@ async def get_enriched_cart(db: AsyncSession, customer_id: int) -> CartSummaryOu
                 is_active=bool(prod.is_active),
                 images=images,
                 selected_options=row.selected_options,
+                item_token=row.item_token,
                 warning=warning,
             )
         )
@@ -209,6 +210,7 @@ async def update_cart_item_quantity(
             details={"available": available, "requested": quantity},
         )
     item.quantity = quantity
+    item.item_token = secrets.token_hex(16)
     await db.commit()
     return await get_enriched_cart(db, customer_id)
 
@@ -336,7 +338,9 @@ async def create_cart_confirmation_preview(
 async def list_pending_confirmations(
     db: AsyncSession, *, customer_id: int, session_id: str | None = None
 ) -> list[CartConfirmPreviewOut]:
-    """List caller's own recent pending confirmation previews (strictly isolated by customer_id)."""
+    """List caller's own recent pending confirmation previews in fixed <=3 SQL queries."""
+    from app.models.entities import Inventory
+
     stmt = (
         select(CartConfirmation)
         .where(
@@ -349,25 +353,41 @@ async def list_pending_confirmations(
     if session_id:
         stmt = stmt.where(CartConfirmation.session_id == session_id)
     rows = list((await db.execute(stmt)).scalars().all())
+    if not rows:
+        return []
+
+    pids = sorted({int(conf.product_id) for conf in rows})
+    prod_rows = (
+        await db.execute(
+            select(Product.product_id, Product.product_name, Inventory.available)
+            .outerjoin(Inventory, Product.product_id == Inventory.product_id)
+            .where(Product.product_id.in_(pids))
+        )
+    ).all()
+    prod_map: dict[int, tuple[str, int]] = {
+        int(pid): (str(pname), int(avail or 0)) for pid, pname, avail in prod_rows
+    }
+
+    cart_rows = (
+        await db.execute(
+            select(CartItem.product_id, CartItem.quantity).where(
+                and_(CartItem.customer_id == customer_id, CartItem.product_id.in_(pids))
+            )
+        )
+    ).all()
+    cart_qty_map: dict[int, int] = {int(pid): int(qty) for pid, qty in cart_rows}
+
     out: list[CartConfirmPreviewOut] = []
     for conf in rows:
-        prod = await _load_product_live(db, conf.product_id)
-        avail = prod.inventory.available if (prod and prod.inventory) else 0
-        existing = (
-            await db.execute(
-                select(CartItem).where(
-                    and_(CartItem.customer_id == customer_id, CartItem.product_id == conf.product_id)
-                )
-            )
-        ).scalar_one_or_none()
-        curr_qty = int(existing.quantity) if existing else 0
+        pname, avail = prod_map.get(int(conf.product_id), (f"#{conf.product_id}", 0))
+        curr_qty = cart_qty_map.get(int(conf.product_id), 0)
         line_cents = int(conf.quoted_price) * int(conf.quantity)
         out.append(
             CartConfirmPreviewOut(
                 confirmation_token=conf.token,
                 status=conf.status,
                 product_id=conf.product_id,
-                product_name=conf.product_name_snapshot or (prod.product_name if prod else f"#{conf.product_id}"),
+                product_name=conf.product_name_snapshot or pname,
                 selected_options=conf.selected_options or "默认规格",
                 quantity=conf.quantity,
                 unit_price=cents_to_yuan_str(conf.quoted_price),
@@ -628,6 +648,7 @@ async def confirm_cart_addition(
             cart_item_id = cart_item.cart_item_id
         else:
             existing.quantity = final_qty
+            existing.item_token = secrets.token_hex(16)
             if conf.selected_options:
                 existing.selected_options = conf.selected_options
             await db.flush()

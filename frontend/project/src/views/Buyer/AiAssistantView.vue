@@ -1198,6 +1198,7 @@ async function handleOpenCheckoutPreview () {
         product_id: Number(live.product_id),
         merchant_id: live.merchant_id,
         selected_options: normalizeSelectedOptions(live.selected_options),
+        item_token: live.item_token || '',
         quantity: Number(live.quantity),
         unit_price_cents: Number(live.unit_price_cents)
       }
@@ -1215,7 +1216,7 @@ async function handleOpenCheckoutPreview () {
     if (reqSeq !== previewRequestSeq || !sameSelection || crossMerchantSelected.value) {
       return
     }
-    // 核价返回时校验商品复合身份（防止核价期间商品/商家/规格被替换导致旧报价重新生效）
+    // 核价返回时校验商品复合身份（防止核价期间商品/商家/规格/行令牌被替换导致旧报价重新生效）
     const liveMapAfter = new Map((cart.value?.items || []).map(i => [Number(i.cart_item_id), i]))
     const previewItemsRaw = Array.isArray(prev.items) ? prev.items : []
     let identityMismatch = previewItemsRaw.length !== requestedIds.length
@@ -1231,6 +1232,7 @@ async function handleOpenCheckoutPreview () {
         Number(pit.product_id) !== before.product_id ||
         Number(after.product_id) !== before.product_id ||
         (pit.merchant_id != null && before.merchant_id != null && Number(pit.merchant_id) !== Number(before.merchant_id)) ||
+        (pit.item_token && before.item_token && String(pit.item_token) !== String(before.item_token)) ||
         itemIdentityKey(after) !== before.identity
       ) {
         identityMismatch = true

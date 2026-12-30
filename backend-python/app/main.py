@@ -149,8 +149,8 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
-        version="0.4.0-m4",
-        description="拼宝东智能商城 FastAPI 后端（M4：SQLite 默认存储、事务型订单与库存预留、模拟支付、超时关单、对账与查单导购）",
+        version="0.5.4-p0",
+        description="拼宝东智能商城 FastAPI 后端（M5.3+P0：规格校验修复、服务端 TTL、幂等冲突保护、N+1 优化、SQL 聚合对账与 DB 约束加固）",
         lifespan=lifespan,
     )
 
@@ -194,7 +194,7 @@ def create_app() -> FastAPI:
         return {
             "status": "ok",
             "service": settings.app_name,
-            "version": "0.4.0-m4-sqlite",
+            "version": "0.5.4-p0-sqlite",
             "trace_id": trace_id_var.get(),
         }
 

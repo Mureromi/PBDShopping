@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from datetime import datetime
 from decimal import Decimal
 
@@ -15,6 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,6 +37,9 @@ class Admin(Base):
 
 class Customer(Base):
     __tablename__ = "customer"
+    __table_args__ = (
+        CheckConstraint('"Money" >= 0', name="ck_customer_money_non_neg"),
+    )
 
     customer_id: Mapped[int] = mapped_column("CustomerID", Integer, primary_key=True, autoincrement=True)
     customer_name: Mapped[str] = mapped_column("CustomerName", String(255), nullable=False, unique=True)
@@ -79,6 +84,10 @@ class ProductCategory(Base):
 
 class Product(Base):
     __tablename__ = "product"
+    __table_args__ = (
+        CheckConstraint('"Price" >= 0', name="ck_product_price_non_neg"),
+        CheckConstraint('"Version" >= 1', name="ck_product_version_pos"),
+    )
 
     product_id: Mapped[int] = mapped_column("ProductID", Integer, primary_key=True, autoincrement=True)
     category_id: Mapped[int] = mapped_column(
@@ -192,6 +201,15 @@ class CartItem(Base):
     )
     quantity: Mapped[int] = mapped_column("Quantity", Integer, nullable=False, default=1)
     selected_options: Mapped[str | None] = mapped_column("SelectedOptions", String(255), nullable=True)
+    item_token: Mapped[str] = mapped_column(
+        "item_token",
+        String(64),
+        nullable=False,
+        unique=True,
+        index=True,
+        default=lambda: secrets.token_hex(16),
+        server_default=text("(lower(hex(randomblob(16))))"),
+    )
     added_at: Mapped[datetime] = mapped_column("AddedAt", DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         "UpdatedAt", DateTime, server_default=func.now(), onupdate=func.now()
@@ -201,11 +219,16 @@ class CartItem(Base):
 class Order(Base):
     __tablename__ = "orders"
     __table_args__ = (
+        CheckConstraint('"TotalPrice" >= 0', name="ck_orders_total_non_neg"),
+        CheckConstraint(
+            "\"Status\" IN ('PENDING', 'PAID', 'CANCELLED', 'CLOSED_TIMEOUT')",
+            name="ck_orders_status_valid",
+        ),
         Index("idx_orders_status_expires", "Status", "ExpiresAt"),
     )
 
     order_id: Mapped[int] = mapped_column("OrderID", Integer, primary_key=True, autoincrement=True)
-    order_no: Mapped[str | None] = mapped_column("OrderNo", String(64), nullable=True, unique=True, index=True)
+    order_no: Mapped[str | None] = mapped_column("OrderNo", String(64), nullable=True, unique=True)
     customer_id: Mapped[int] = mapped_column(
         "CustomerID", ForeignKey("customer.CustomerID"), nullable=False, index=True
     )
@@ -230,6 +253,10 @@ class Order(Base):
 
 class OrderItem(Base):
     __tablename__ = "orderitem"
+    __table_args__ = (
+        CheckConstraint('"Quantity" > 0', name="ck_orderitem_qty_pos"),
+        CheckConstraint('"Price" >= 0', name="ck_orderitem_price_non_neg"),
+    )
 
     order_item_id: Mapped[int] = mapped_column(
         "OrderItemID", Integer, primary_key=True, autoincrement=True
@@ -271,6 +298,9 @@ class LogisticsInfo(Base):
 
 class Review(Base):
     __tablename__ = "review"
+    __table_args__ = (
+        CheckConstraint('"Rating" >= 0 AND "Rating" <= 5', name="ck_review_rating_range"),
+    )
 
     review_id: Mapped[int] = mapped_column("ReviewID", Integer, primary_key=True, autoincrement=True)
     customer_id: Mapped[int] = mapped_column(
@@ -328,6 +358,13 @@ class IdempotencyKey(Base):
 class Payment(Base):
     __tablename__ = "payment"
     __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_payment_amount_pos"),
+        CheckConstraint("attempt_no >= 1", name="ck_payment_attempt_pos"),
+        CheckConstraint("retry_count >= 0", name="ck_payment_retry_non_neg"),
+        CheckConstraint(
+            "status IN ('PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED', 'CLOSED', 'UNCERTAIN')",
+            name="ck_payment_status_valid",
+        ),
         Index("idx_payment_order_status", "order_id", "status"),
     )
 
@@ -354,6 +391,7 @@ class Payment(Base):
 class PaymentEvent(Base):
     __tablename__ = "payment_event"
     __table_args__ = (
+        CheckConstraint("amount >= 0", name="ck_payment_event_amount_non_neg"),
         UniqueConstraint("provider", "event_id", name="uq_payment_event_provider_event"),
     )
 
@@ -372,6 +410,15 @@ class PaymentEvent(Base):
 
 class CartConfirmation(Base):
     __tablename__ = "cart_confirmation"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_cart_confirm_qty_pos"),
+        CheckConstraint("quoted_price >= 0", name="ck_cart_confirm_price_non_neg"),
+        CheckConstraint(
+            "status IN ('PENDING', 'CONSUMED', 'CANCELLED', 'EXPIRED', 'REJECTED')",
+            name="ck_cart_confirm_status_valid",
+        ),
+        Index("idx_cart_confirm_customer_status", "customer_id", "status", "expires_at"),
+    )
 
     confirmation_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     token: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
