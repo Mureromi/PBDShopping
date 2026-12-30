@@ -1,7 +1,7 @@
-# PBDShopping P0 / P0.3 整改与 SQL 优化验收记录
+# PBDShopping P0 / P0.3 / P0.4 整改与 SQL 优化验收记录
 
 > 基线版本：`56152f39`（后端 M5.3 / Alembic `e03c5d8a2b14`，前端 P3.1）
-> 目标版本：P0 + P0.3（分支 `feature/p0-optimization`，Alembic `f14d6e9b3c25`，后端 `0.5.4-p0`）
+> 目标版本：P0 + P0.3 + P0.4（分支 `feature/p0-optimization`，Alembic `a25e7f1c4d36`，后端 `0.5.4-p0`）
 > 测试环境：Linux `x86_64` / Python `3.12.16` / SQLite WAL 隔离临时库（未修改任何历史发布压缩包）
 
 ## 一、P0 核心修复清单（`c4b5a1fc`）
@@ -25,28 +25,35 @@
 | 4 | 🔴 高 | 对账期间另一连接原子提交支付出现「平衡→误报不平衡→恢复平衡」；删除待支付商品的 `inventory` 行仍报平衡 | 将库存对比、订单汇总、订单状态计数合并为**单条 CTE 原子 SQL**（`all_pids = inventory UNION order_agg`），显式检测 `inv_exists IS NULL` 的缺失库存行并报 `balanced=False`；SQLite 下通过 `AsyncEngine(bind)` + `AUTOCOMMIT` + 显式 **`BEGIN DEFERRED`** / `ROLLBACK` 保证整份报告（含异常支付事件）落在同一读取快照 | `test_p03_reconcile_snapshot_consistency_and_missing_inventory` |
 | 5 | 🟠 中 | `product.Price >= 0` 允许创建零元订单，而 `payment.amount > 0` 导致支付时报错 `PAYMENT_INTERNAL_ERROR` | 在 `preview_checkout_from_cart` 将零元订单标记 `can_submit=False`；在 `create_order_from_cart` 写入事务前直接拒绝并返回 `400 ZERO_AMOUNT_ORDER_NOT_ALLOWED`，不预占库存、不删购物车 | `test_p03_zero_yuan_order_blocked_in_preview_and_create` |
 | 6 | 🟠 中 | 存量库含负余额等不合法数据时，SQLite `batch_alter_table` 失败遗留 `_alembic_tmp_customer`，修正数据后仍无法重试升级 | 在 `f14d6e9b3c25` 首条 DDL 前增加 `_run_preflight_checks()` 全量预检全部新增 `CHECK` 约束；不篡改或删除历史数据；任一违例立即抛 `RuntimeError` 并列出表名、约束名、数量及样本 ID，零临时表遗留 | `test_p03_migration_preflight_blocks_bad_data_without_tmp_tables` |
-| 7 | 🧹 清理 | `EXPLAIN QUERY PLAN` 实测 SQLite 中有无 `idx_orders_customer_order_id` 均走 `ix_orders_CustomerID`（SQLite 二级索引隐式附带 `rowid`/`OrderID`）；README 版本与检查命令滞后 | 移除冗余 `idx_orders_customer_order_id`（后续 PG 迁移阶段再单独评估 `(user_id, id DESC)`）；同步更新 `README.md` 版本号、检查命令与文档链接 | `EXPLAIN QUERY PLAN` 复核 + `PRAGMA index_list(orders)` 断言 |
+| 7 | 🧹 清理 | `EXPLAIN QUERY PLAN` 实测 SQLite 中有无 `idx_orders_customer_order_id` 均走 `ix_orders_CustomerID`（SQLite 二级索引隐式附带 `rowid`/`OrderID`）；README 版本与检查命令滞后 | 移除冗余 `idx_orders_customer_order_id`（后续 P0.4 改为前向迁移 `a25e7f1c4d36` 幂等清理）；同步更新 `README.md` 版本号、检查命令与文档链接 | `EXPLAIN QUERY PLAN` 复核 + `PRAGMA index_list(orders)` 断言 |
 
-## 三、实测 SQL 查询次数前后对比（SQLite 隔离临时库）
+## 三、P0.4 独立复审整改清单（针对 Codex 在 `8d5bad1c` 复现的 5 项问题）
 
-| 业务场景 | 优化前基线 | P0 实测（`c4b5a1fc`） | P0.3 复测 | 相对基线降幅 |
-|---|---:|---:|---:|---:|
-| 查询 1 笔订单（`list_customer_orders(limit=1)`） | 5 | 4 | **4** | -20.0% |
-| 查询 30 笔订单（`list_customer_orders(limit=30)`） | 92 | 4 | **4** | **-95.7%** |
-| 查询 100 笔订单（`list_customer_orders(limit=100)`） | 302 | 4 | **4** | **-98.7%** |
-| 查询 10 条待确认加购记录（`list_pending_confirmations`） | 61 | 3 | **3** | **-95.1%** |
-| 库存对账（`build_reconcile_report`，100 笔订单 / 200 商品） | 全表 ORM 加载 `orders` + 2× `orderitem` | 4 SQL（多语句非快照） | **4 SQL**（`BEGIN DEFERRED` + 单 CTE + 异常 + `ROLLBACK`） | 常数级 SQL 且快照一致 |
+| # | 严重度 | Codex 复现问题 | P0.4 修复方案 | 回归测试 |
+|---|---|---|---|---|
+| 1 | 🔴 高 | 旧结算页面复用被 SQLite 重分配的 `CartItemID`，误消费用户重新加购的商品并生成第二笔订单 | 在 `cartitem` 新增唯一 `item_token`（创建时生成、改数量与加购合并时轮换，防 ABA）；购物车查询、订单预览、`expected_items` 与前端 `orderGuard.js` 全链路透传并绑定校验；CAS `DELETE cartitem` 同步校验 `item_token`；传 `item_token=""` 亦严格拦截（缺省 `None` 兼容旧调用） | `test_p04_stale_checkout_blocked_when_cart_row_id_reused`, `test_p04_item_token_rotates_on_quantity_update_and_confirm_merge` |
+| 2 | 🔴 高 | 同 `Idempotency-Key` 并发时，胜出方在另一请求 `SELECT idempotency_key` 与 `SELECT cartitem` 之间提交，失败方误返回 `404` | 在 `len(cart_snaps) != len(unique_ids)` 分支先 `await db.rollback()` 结束旧读快照，再调用 `_try_replay_idem_after_rollback()`；若已存在同键订单则返回 `200 idempotent_replay=True`（若信封不一致则返回 `409 IDEMPOTENCY_KEY_REUSED`） | `test_p04_same_idempotency_key_commit_between_idem_and_cart_reads_replays_200`（含/不含 `expected_items`） |
+| 3 | 🟠 中 | 核价读取商品后、写入锁取得前发生涨价或下架，仍按旧价格创建订单 | 在 CAS `DELETE cartitem` 获取写锁后、`UPDATE inventory` 前，事务内重新查询实时 `Product` 状态（非 SQLite 加 `FOR UPDATE`），严格校验 `is_active`、`merchant_id`、`price` 与 `live_total_cents > 0`；异常时整单回滚并恢复购物车，并使用实时商品名快照 | `test_p04_live_product_recheck_rolls_back_on_price_increase_or_delist`（`price_increase` / `delist`） |
+| 4 | 🟠 中 | SQLite 混存秒级与微秒级 `ExpiresAt` 字符串时，键集游标比较出现格式不一致，导致同秒订单推迟到下一轮才关闭 | SQLite 下以 `func.coalesce(func.strftime('%Y-%m-%d %H:%M:%f', Order.expires_at), cast(Order.expires_at, String), type_=String())` 统一过滤、`ORDER BY` 与游标，游标字面量显式 `literal(..., type_=String())` 避免 SQLAlchemy `DateTime` 绑定处理器改写；并在 Python 侧补充 `raw_exp > now` 子毫秒防误关保护 | `test_p04_close_expired_orders_mixed_timestamp_precision_single_sweep`（5 笔混格式过期单 + 2 笔未过期/子毫秒未来单，单轮全关） |
+| 5 | 🟡 低 | P0.3 直接修改既有迁移 `f14d6e9b3c25`，导致已在 `c4b5a1fc` 升级的旧库仍保留 `idx_orders_customer_order_id` | 恢复 `f14d6e9b3c25` 的历史索引创建（保留 `_run_preflight_checks()` 预检）；新增前向迁移 `a25e7f1c4d36`，幂等检查并删除 `idx_orders_customer_order_id`，同时完成 `cartitem.item_token` 加列、存量回填、`NOT NULL` 与单唯一索引 `ix_cartitem_item_token` 建设 | `test_p04_alembic_upgrade_from_all_three_starting_states`（覆盖 `e03c5d8a2b14`、带索引 `f14d6e9b3c25`、无索引 `f14d6e9b3c25` 三态升级 + downgrade 往返） |
+
+## 四、实测 SQL 查询次数前后对比（SQLite 隔离临时库）
+
+| 业务场景 | 优化前基线 | P0 实测（`c4b5a1fc`） | P0.3 复测 | P0.4 复测（`a25e7f1c4d36`） | 相对基线降幅 |
+|---|---:|---:|---:|---:|---:|
+| 查询 1 笔订单（`list_customer_orders(limit=1)`） | 5 | 4 | 4 | **4** | -20.0% |
+| 查询 30 笔订单（`list_customer_orders(limit=30)`） | 92 | 4 | 4 | **4** | **-95.7%** |
+| 查询 100 笔订单（`list_customer_orders(limit=100)`） | 302 | 4 | 4 | **4** | **-98.7%** |
+| 查询 10 条待确认加购记录（`list_pending_confirmations`） | 61 | 3 | 3 | **3** | **-95.1%** |
+| 库存对账（`build_reconcile_report`） | 全表 ORM 加载 `orders` + 2× `orderitem` | 4 SQL（多语句非快照） | 4 SQL（快照） | **4 SQL**（`BEGIN DEFERRED` + 单 CTE + 异常 + `ROLLBACK`） | 常数级 SQL 且快照一致 |
 
 > 注：以上降幅均指 SQL 执行数量，不代表接口 P95/P99 响应时间变化；端到端吞吐与延迟仍需在后续 PostgreSQL 阶段压测。
 
-## 四、索引与验证结果
+## 五、索引与验证结果（P0.4）
 
-- `EXPLAIN QUERY PLAN SELECT * FROM orders WHERE CustomerID = 1 ORDER BY OrderID DESC LIMIT 30`：有无 `idx_orders_customer_order_id` 均为 `SEARCH orders USING INDEX ix_orders_CustomerID (CustomerID=?)`，故已移除该多余索引。
-- `verify_schema`: `ok=True`, `revision=f14d6e9b3c25`
-- `orders(OrderNo)` 唯一索引：`['sqlite_autoindex_orders_1']`（仅单唯一索引）
-- `orders` 全部索引：`['idx_orders_status_expires', 'ix_orders_MerchantID', 'ix_orders_CustomerID', 'sqlite_autoindex_orders_1']`
-- `cart_confirmation(token)` 唯一索引：`['ix_cart_confirmation_token']`（仅单索引，未改动）
-- **后端静态检查**：`uv run ruff check app scripts tests alembic/versions/f14d6e9b3c25_p0_constraints_and_index_cleanup.py` → **`All checks passed!`**
-- **P0.3 专项测试**：`uv run pytest tests/test_p03_correctness.py -v` → **`9 passed in 59.00s`**
-- **后端全量测试**：`uv run pytest -v` → **`61 passed, 4 skipped in 322.99s (0:05:22)`**（4 项历史 MySQL 用例按预期跳过，零失败）
-- **前端 Lint 与生产构建**：`npx vue-cli-service lint --no-fix src/utils/orderGuard.js src/views/Buyer/CheckoutView.vue src/views/Buyer/AiAssistantView.vue src/main.js src/router/index.js src/services/api.js` → **`No lint errors found!`**；`npm run build` → **`Build complete.`（Hash `0383dba9eb51f4b7`，2 条既有资源体积警告）**。
+- `EXPLAIN QUERY PLAN SELECT * FROM orders WHERE CustomerID = 1 ORDER BY OrderID DESC LIMIT 30`：有无 `idx_orders_customer_order_id` 均为 `SEARCH orders USING INDEX ix_orders_CustomerID (CustomerID=?)`，前向迁移 `a25e7f1c4d36` 已将其幂等移除。
+- `verify_sqlite_db`: `revision=a25e7f1c4d36`, `cartitem_has_item_token=True`, `orders_order_no_unique_indexes=['sqlite_autoindex_orders_1']`, `cartitem(item_token)` 仅单一唯一索引 `['ix_cartitem_item_token']`（完整演示库检查由 `test_verify_schema_passes_and_fails_loudly_on_missing_index_or_column` 覆盖通过）。
+- **后端静态检查**：`uv run ruff check app scripts tests alembic/env.py alembic/versions/f14d6e9b3c25_p0_constraints_and_index_cleanup.py alembic/versions/a25e7f1c4d36_p04_cart_token_and_drop_redundant_index.py` → **`All checks passed!`**
+- **P0.4 专项测试**：`tests/test_p04_consistency.py` 10 项全部通过（含在全量 `pytest` 中）。
+- **后端全量测试**：`uv run pytest -v` → **`71 passed, 4 skipped in 343.81s (0:05:43)`**（4 项历史 MySQL 用例按预期跳过，零失败）。
+- **前端 Lint 与生产构建**：`npx vue-cli-service lint --no-fix src/utils/orderGuard.js src/views/Buyer/CheckoutView.vue src/views/Buyer/AiAssistantView.vue src/main.js src/router/index.js src/services/api.js` → **`No lint errors found!`**；`npm run build` → **`Build complete.`（Hash `9b4ef250f7f8eec5`，2 条既有资源体积警告）**。

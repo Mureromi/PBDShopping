@@ -346,18 +346,20 @@ async function loadPreview() {
       snapMap[String(item.cart_item_id)] = {
         identity: buildCartItemIdentity(item),
         selected_options: item.selected_options || '',
+        item_token: item.item_token || '',
         merchant_name: item.merchant_name || ''
       }
     }
     const pv = await previewOrderV1(cartItemIds.value)
     if (!authStore.isSameSession(snap)) return
 
-    // 校验核价行与购物车快照一致，避免同 ID 商品变动混入旧核价
+    // 校验核价行与购物车快照一致（含 item_token，避免行 ID 复用混入旧核价）
     const validIdentity = (pv.items || []).every(pi => {
       const live = snapMap[String(pi.cart_item_id)]
       if (!live) return false
       const [cid, pid] = live.identity.split('|')
-      return Number(cid) === Number(pi.cart_item_id) && Number(pid) === Number(pi.product_id)
+      const tokenOk = !pi.item_token || !live.item_token || String(pi.item_token) === String(live.item_token)
+      return Number(cid) === Number(pi.cart_item_id) && Number(pid) === Number(pi.product_id) && tokenOk
     })
     cartIdentitySnap.value = snapMap
     preview.value = pv

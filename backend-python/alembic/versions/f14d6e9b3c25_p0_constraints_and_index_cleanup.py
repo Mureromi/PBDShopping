@@ -102,9 +102,9 @@ def upgrade() -> None:
             "\"Status\" IN ('PENDING', 'PAID', 'CANCELLED', 'CLOSED_TIMEOUT')",
         )
         # Drop the verified duplicate UNIQUE index (keep uq_orders_order_no unique constraint).
-        # Note: idx_orders_customer_order_id omitted because SQLite EXPLAIN QUERY PLAN shows
-        # ix_orders_CustomerID already satisfies WHERE CustomerID = ? ORDER BY OrderID DESC.
+        # idx_orders_customer_order_id kept here to match historical c4b5a1fc revision; dropped in forward migration a25e7f1c4d36.
         batch_op.drop_index("ix_orders_OrderNo")
+        batch_op.create_index("idx_orders_customer_order_id", ["CustomerID", "OrderID"], unique=False)
 
     with op.batch_alter_table("orderitem", schema=None) as batch_op:
         batch_op.create_check_constraint("ck_orderitem_qty_pos", '"Quantity" > 0')
@@ -163,6 +163,7 @@ def downgrade() -> None:
         batch_op.drop_constraint("ck_orderitem_qty_pos", type_="check")
 
     with op.batch_alter_table("orders", schema=None) as batch_op:
+        batch_op.drop_index("idx_orders_customer_order_id")
         batch_op.create_index("ix_orders_OrderNo", ["OrderNo"], unique=True)
         batch_op.drop_constraint("ck_orders_status_valid", type_="check")
         batch_op.drop_constraint("ck_orders_total_non_neg", type_="check")

@@ -20,11 +20,11 @@ export function normalizeSelectedOptions(value) {
 }
 
 /**
- * 构造购物车行复合身份：行号 + 商品 + 商家 + 规格。
+ * 构造购物车行复合身份：行号 + 商品 + 商家 + 规格 + 行级唯一令牌。
  */
 export function buildCartItemIdentity(item) {
   if (!item) return ''
-  return `${Number(item.cart_item_id)}|${Number(item.product_id)}|${item.merchant_id ?? ''}|${normalizeSelectedOptions(item.selected_options)}`
+  return `${Number(item.cart_item_id)}|${Number(item.product_id)}|${item.merchant_id ?? ''}|${normalizeSelectedOptions(item.selected_options)}|${item.item_token ?? ''}`
 }
 
 /**
@@ -33,28 +33,32 @@ export function buildCartItemIdentity(item) {
  */
 export function resolvePreviewItemsWithOptions(previewItems, snapshotByCartItemId = null) {
   return (previewItems || []).map(item => {
+    const snap = snapshotByCartItemId ? snapshotByCartItemId[String(Number(item.cart_item_id))] : null
+    const next = { ...item }
     const hasPreviewOpt =
       item.selected_options !== undefined &&
       item.selected_options !== null &&
       String(item.selected_options).trim() !== ''
     if (hasPreviewOpt) {
-      return { ...item, selected_options: normalizeSelectedOptions(item.selected_options) }
+      next.selected_options = normalizeSelectedOptions(item.selected_options)
+    } else {
+      const snapOpt = normalizeSelectedOptions(snap?.selected_options)
+      if (snapOpt) {
+        next.selected_options = snapOpt
+      }
     }
-    const snap = snapshotByCartItemId ? snapshotByCartItemId[String(Number(item.cart_item_id))] : null
-    const snapOpt = normalizeSelectedOptions(snap?.selected_options)
-    if (snapOpt) {
-      return { ...item, selected_options: snapOpt }
+    if (!next.item_token && snap?.item_token) {
+      next.item_token = String(snap.item_token)
     }
-    return { ...item }
+    return next
   })
 }
 
 /**
  * 生成提交给后端 POST /api/v1/orders 的 expected_items。
- * P0 起后端已修复 selected_options 校验（仅在规格真正不匹配时返回 409 CHECKOUT_ITEM_MISMATCH），
- * 因此默认 includeSelectedOptions=true，完整携带规格参与下单校验与幂等指纹。
+ * P0/P0.4 起后端严格校验 selected_options 与行级 item_token，防止行 ID 复用导致旧结算页误消费新加购行。
  */
-export function toExpectedOrderItems(items, { includeSelectedOptions = true } = {}) {
+export function toExpectedOrderItems(items, { includeSelectedOptions = true, includeItemToken = true } = {}) {
   return (items || [])
     .map(i => {
       const entry = {
@@ -72,19 +76,22 @@ export function toExpectedOrderItems(items, { includeSelectedOptions = true } = 
           entry.selected_options = opt
         }
       }
+      if (includeItemToken && i.item_token) {
+        entry.item_token = String(i.item_token)
+      }
       return entry
     })
     .sort((a, b) => a.cart_item_id - b.cart_item_id)
 }
 
 /**
- * 生成前端订单幂等指纹（包含已校验的 selected_options，确保同品同价同量不同规格不复用旧幂等键）。
+ * 生成前端订单幂等指纹（包含 selected_options 与 item_token，确保行 ID 复用或换规格不复用旧幂等键）。
  */
 export function buildIntentFingerprint(items, totalCents) {
-  const normalized = toExpectedOrderItems(items, { includeSelectedOptions: true })
+  const normalized = toExpectedOrderItems(items, { includeSelectedOptions: true, includeItemToken: true })
     .map(
       i =>
-        `${i.cart_item_id}:${i.product_id}:${i.merchant_id ?? ''}:${i.quantity}:${i.unit_price_cents}:${i.selected_options ?? ''}`
+        `${i.cart_item_id}:${i.product_id}:${i.merchant_id ?? ''}:${i.quantity}:${i.unit_price_cents}:${i.selected_options ?? ''}:${i.item_token ?? ''}`
     )
     .join(',')
   return `${normalized}|${Number(totalCents)}`

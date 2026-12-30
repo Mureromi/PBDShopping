@@ -21,6 +21,7 @@ class CartItemOut(BaseModel):
     is_active: bool
     images: list[str] = Field(default_factory=list)
     selected_options: str | None = None
+    item_token: str | None = None
     warning: str | None = None
 
 

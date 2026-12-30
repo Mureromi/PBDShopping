@@ -438,6 +438,6 @@ async def test_p03_migration_preflight_blocks_bad_data_without_tmp_tables(tmp_pa
     tables_after = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
     orders_idxs = [r[1] for r in con.execute("PRAGMA index_list(orders)").fetchall()]
     con.close()
-    assert rev_after == "f14d6e9b3c25"
+    assert rev_after == "a25e7f1c4d36"
     assert not any(t.startswith("_alembic_tmp_") for t in tables_after)
     assert "idx_orders_customer_order_id" not in orders_idxs

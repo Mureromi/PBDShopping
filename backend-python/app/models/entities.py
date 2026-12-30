@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from datetime import datetime
 from decimal import Decimal
 
@@ -15,6 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -199,6 +201,15 @@ class CartItem(Base):
     )
     quantity: Mapped[int] = mapped_column("Quantity", Integer, nullable=False, default=1)
     selected_options: Mapped[str | None] = mapped_column("SelectedOptions", String(255), nullable=True)
+    item_token: Mapped[str] = mapped_column(
+        "item_token",
+        String(64),
+        nullable=False,
+        unique=True,
+        index=True,
+        default=lambda: secrets.token_hex(16),
+        server_default=text("(lower(hex(randomblob(16))))"),
+    )
     added_at: Mapped[datetime] = mapped_column("AddedAt", DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         "UpdatedAt", DateTime, server_default=func.now(), onupdate=func.now()

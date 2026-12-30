@@ -12,7 +12,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-EXPECTED_REVISION = "f14d6e9b3c25"
+EXPECTED_REVISION = "a25e7f1c4d36"
 EXPECTED_TABLES = (
     "alembic_version",
     "admin",
@@ -57,6 +57,7 @@ def verify_sqlite_db(db_path: Path) -> dict:
         "tables_count": 0,
         "counts": {},
         "inventory_has_sold": False,
+        "cartitem_has_item_token": False,
         "orders_has_OrderNo": False,
         "orders_order_no_unique_indexes": [],
         "idempotency_has_payload": False,
@@ -108,6 +109,13 @@ def verify_sqlite_db(db_path: Path) -> dict:
             result["inventory_has_sold"] = has_sold
             if not has_sold:
                 errors.append("Missing required column: inventory.sold")
+
+        if "cartitem" in table_set:
+            ci_cols = [row[1] for row in cur.execute("PRAGMA table_info(cartitem)").fetchall()]
+            has_tok = "item_token" in ci_cols
+            result["cartitem_has_item_token"] = has_tok
+            if not has_tok:
+                errors.append("Missing required column: cartitem.item_token")
 
         if "idempotency_key" in table_set:
             ik_cols = [row[1] for row in cur.execute("PRAGMA table_info(idempotency_key)").fetchall()]

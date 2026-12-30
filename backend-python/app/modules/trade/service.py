@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from fastapi import status
-from sqlalchemy import and_, delete, func, or_, select, text, update
+from sqlalchemy import String, and_, cast, delete, func, literal, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload, selectinload
@@ -72,6 +72,7 @@ class _CartSnap:
     db_quantity: int
     eff_quantity: int
     selected_options_norm: str
+    item_token: str
 
 
 @dataclass(frozen=True)
@@ -141,8 +142,9 @@ async def _close_pending_payments(db: AsyncSession, order_id: int, reason: str) 
 def _normalize_expected_items(expected_items: list[ExpectedOrderItem] | None) -> list[list]:
     if not expected_items:
         return []
-    return sorted(
-        [
+    rows: list[list] = []
+    for it in expected_items:
+        base = [
             int(it.cart_item_id),
             int(it.product_id),
             int(it.merchant_id) if it.merchant_id is not None else None,
@@ -150,8 +152,11 @@ def _normalize_expected_items(expected_items: list[ExpectedOrderItem] | None) ->
             int(it.unit_price_cents),
             _norm_selected_options(it.selected_options) or None,
         ]
-        for it in expected_items
-    )
+        # Append item_token whenever explicitly supplied so legacy envelopes stay hash-compatible.
+        if it.item_token is not None:
+            base.append(str(it.item_token).strip())
+        rows.append(base)
+    return sorted(rows)
 
 
 def _canonical_order_envelope(
@@ -348,6 +353,7 @@ async def preview_checkout_from_cart(
             items.append(
                 OrderPreviewItemOut(
                     cart_item_id=row.cart_item_id,
+                    item_token=row.item_token,
                     product_id=row.product_id,
                     product_name=f"商品 #{row.product_id}",
                     selected_options=_norm_selected_options(row.selected_options) or None,
@@ -379,6 +385,7 @@ async def preview_checkout_from_cart(
         items.append(
             OrderPreviewItemOut(
                 cart_item_id=row.cart_item_id,
+                item_token=row.item_token,
                 product_id=prod.product_id,
                 merchant_id=int(prod.merchant_id),
                 product_name=prod.product_name,
@@ -486,6 +493,7 @@ async def create_order_from_cart(
                 db_quantity=int(r.quantity),
                 eff_quantity=override_map.get(int(r.cart_item_id), int(r.quantity)),
                 selected_options_norm=_norm_selected_options(r.selected_options),
+                item_token=str(r.item_token or ""),
             )
             for r in cart_rows_raw
         ]
@@ -587,8 +595,14 @@ async def create_order_from_cart(
             if replay_res is not None:
                 return replay_res
 
-        # 2. Validate selected cart rows belong to caller
+        # 2. Validate selected cart rows belong to caller (rollback & re-check idempotency first
+        #    so a concurrent same-key winner committing between SELECT idem and SELECT cart
+        #    replays 200 instead of returning a spurious 404).
         if len(cart_snaps) != len(unique_ids):
+            await db.rollback()
+            replay_res = await _try_replay_idem_after_rollback()
+            if replay_res is not None:
+                return replay_res
             raise NotFoundError("部分选中购物车条目不存在或不属于当前账号")
 
         # Sort deterministically by (product_id, cart_item_id) and (cart_item_id) for deadlock-free updates.
@@ -633,10 +647,15 @@ async def create_order_from_cart(
                     exp.selected_options is not None
                     and _norm_selected_options(exp.selected_options) != cs.selected_options_norm
                 )
+                token_mismatch = (
+                    exp.item_token is not None
+                    and str(exp.item_token).strip() != cs.item_token
+                )
                 if (
                     cs.product_id != int(exp.product_id)
                     or cs.eff_quantity != int(exp.quantity)
                     or opt_mismatch
+                    or token_mismatch
                     or ps is None
                     or not ps.is_active
                     or (exp.merchant_id is not None and ps.merchant_id != int(exp.merchant_id))
@@ -648,6 +667,10 @@ async def create_order_from_cart(
                         status_code=status.HTTP_409_CONFLICT,
                         details={
                             "cart_item_id": cs.cart_item_id,
+                            "expected_item_token": str(exp.item_token).strip()
+                            if exp.item_token is not None
+                            else None,
+                            "actual_item_token": cs.item_token,
                             "expected_product_id": int(exp.product_id),
                             "actual_product_id": cs.product_id,
                             "expected_quantity": int(exp.quantity),
@@ -741,13 +764,14 @@ async def create_order_from_cart(
                     if replay_res is not None:
                         return replay_res
 
-                # (a) Atomic CAS consumption of selected cart rows (exact match on id/product/qty/options)
+                # (a) Atomic CAS consumption of selected cart rows (exact match on id/token/product/qty/options)
                 for cs in snaps_by_cid:
                     del_res = await db.execute(
                         delete(CartItem).where(
                             and_(
                                 CartItem.customer_id == customer_id,
                                 CartItem.cart_item_id == cs.cart_item_id,
+                                CartItem.item_token == cs.item_token,
                                 CartItem.product_id == cs.product_id,
                                 CartItem.quantity == cs.db_quantity,
                                 func.coalesce(CartItem.selected_options, "") == cs.selected_options_norm,
@@ -765,6 +789,74 @@ async def create_order_from_cart(
                             status_code=status.HTTP_409_CONFLICT,
                             details={"cart_item_id": cs.cart_item_id},
                         )
+
+                # (a2) Re-validate live Product state inside the write transaction so a price increase,
+                #      merchant change, or delist committed between initial read and write lock rolls back cleanly.
+                live_prod_stmt = select(
+                    Product.product_id,
+                    Product.merchant_id,
+                    Product.product_name,
+                    Product.price,
+                    Product.is_active,
+                ).where(Product.product_id.in_(sorted_pids))
+                if db.get_bind().dialect.name != "sqlite":
+                    live_prod_stmt = live_prod_stmt.with_for_update()
+                live_prods = {
+                    int(row.product_id): row
+                    for row in (await db.execute(live_prod_stmt)).all()
+                }
+                live_total_cents = 0
+                live_names: dict[int, str] = {}
+                for pid in sorted_pids:
+                    ps = prod_snaps[pid]
+                    lp = live_prods.get(pid)
+                    if lp is None or not bool(lp.is_active):
+                        await db.rollback()
+                        raise AppError(
+                            code="PRODUCT_DELISTED",
+                            message=f"商品 #{pid} 已下架或不可购买，订单未创建，购物车已保留",
+                            status_code=status.HTTP_409_CONFLICT,
+                            details={"product_id": pid},
+                        )
+                    if int(lp.merchant_id) != ps.merchant_id:
+                        await db.rollback()
+                        raise AppError(
+                            code="CHECKOUT_ITEM_MISMATCH",
+                            message="商品归属商家已变化，订单未创建，请重新核价后提交",
+                            status_code=status.HTTP_409_CONFLICT,
+                            details={"product_id": pid},
+                        )
+                    if int(lp.price) != ps.price_cents:
+                        new_total = sum(
+                            int(live_prods[p].price) * qty_by_pid[p]
+                            for p in sorted_pids
+                            if p in live_prods
+                        )
+                        await db.rollback()
+                        raise AppError(
+                            code="PRICE_CHANGED",
+                            message=(
+                                f"商品价格已变动（原确认总价 ¥{cents_to_yuan_str(total_cents)} "
+                                f"→ 最新实时总价 ¥{cents_to_yuan_str(new_total)}），请重新核对并确认下单"
+                            ),
+                            status_code=status.HTTP_409_CONFLICT,
+                            details={
+                                "expected_total_cents": total_cents,
+                                "current_total_cents": new_total,
+                                "current_total": cents_to_yuan_str(new_total),
+                                "product_id": pid,
+                            },
+                        )
+                    live_total_cents += int(lp.price) * qty_by_pid[pid]
+                    live_names[pid] = str(lp.product_name)
+                if live_total_cents <= 0:
+                    await db.rollback()
+                    raise AppError(
+                        code="ZERO_AMOUNT_ORDER_NOT_ALLOWED",
+                        message="当前暂不支持零元订单结算（订单总金额须大于 ¥0.00）",
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        details={"total_cents": live_total_cents},
+                    )
 
                 # (b) Reserve inventory atomically in ascending product_id order
                 for pid in sorted_pids:
@@ -799,7 +891,7 @@ async def create_order_from_cart(
                                 order_no=order_no,
                                 customer_id=customer_id,
                                 merchant_id=first_merchant_id,
-                                total_price=total_cents,
+                                total_price=live_total_cents,
                                 status="PENDING",
                                 expires_at=expires_at,
                             )
@@ -825,7 +917,7 @@ async def create_order_from_cart(
                         OrderItem(
                             order_id=order_id_val,
                             product_id=pid,
-                            product_name_snapshot=ps.product_name,
+                            product_name_snapshot=live_names.get(pid, ps.product_name),
                             quantity=qty_by_pid[pid],
                             price=ps.price_cents,
                         )
@@ -1355,28 +1447,54 @@ async def close_expired_orders(
         if next_ts > mono_now:
             skip_ids.add(oid)
 
-    cursor_exp: datetime | None = None
+    is_sqlite = db.get_bind().dialect.name == "sqlite"
+    norm_exp_expr = (
+        func.coalesce(
+            func.strftime("%Y-%m-%d %H:%M:%f", Order.expires_at),
+            cast(Order.expires_at, String),
+            type_=String(),
+        )
+        if is_sqlite
+        else Order.expires_at
+    )
+    now_ms = now.strftime("%Y-%m-%d %H:%M:%S.") + f"{now.microsecond // 1000:03d}"
+    cursor_exp: object = None
     cursor_oid: int | None = None
 
     async with _get_trade_write_lock():
         for _ in range(max(1, max_batches)):
-            stmt = (
-                select(Order.order_id, Order.expires_at)
-                .where(
-                    and_(
-                        Order.status == "PENDING",
-                        Order.expires_at.is_not(None),
-                        Order.expires_at <= now,
+            if is_sqlite:
+                stmt = (
+                    select(Order.order_id, Order.expires_at, norm_exp_expr)
+                    .where(
+                        and_(
+                            Order.status == "PENDING",
+                            Order.expires_at.is_not(None),
+                            norm_exp_expr <= literal(now_ms, type_=String()),
+                        )
                     )
+                    .order_by(norm_exp_expr.asc(), Order.order_id.asc())
+                    .limit(eff_batch_size)
                 )
-                .order_by(Order.expires_at.asc(), Order.order_id.asc())
-                .limit(eff_batch_size)
-            )
+            else:
+                stmt = (
+                    select(Order.order_id, Order.expires_at, Order.expires_at)
+                    .where(
+                        and_(
+                            Order.status == "PENDING",
+                            Order.expires_at.is_not(None),
+                            Order.expires_at <= now,
+                        )
+                    )
+                    .order_by(Order.expires_at.asc(), Order.order_id.asc())
+                    .limit(eff_batch_size)
+                )
             if cursor_exp is not None and cursor_oid is not None:
+                c_expr = literal(str(cursor_exp), type_=String()) if is_sqlite else cursor_exp
                 stmt = stmt.where(
                     or_(
-                        Order.expires_at > cursor_exp,
-                        and_(Order.expires_at == cursor_exp, Order.order_id > cursor_oid),
+                        norm_exp_expr > c_expr,
+                        and_(norm_exp_expr == c_expr, Order.order_id > cursor_oid),
                     )
                 )
             if skip_ids:
@@ -1388,10 +1506,13 @@ async def close_expired_orders(
 
             # Advance keyset cursor strictly past this scanned batch even if EVERY order fails!
             cursor_oid = int(batch_rows[-1][0])
-            cursor_exp = batch_rows[-1][1]
+            cursor_exp = batch_rows[-1][2]
 
-            for raw_oid, _raw_exp in batch_rows:
+            for raw_oid, raw_exp, _norm_exp in batch_rows:
                 oid = int(raw_oid)
+                # Guard against millisecond truncation matching a sub-millisecond future row.
+                if raw_exp is not None and raw_exp > now:
+                    continue
                 try:
                     claim = await db.execute(
                         update(Order)

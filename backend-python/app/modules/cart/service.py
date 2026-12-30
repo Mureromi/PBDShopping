@@ -172,6 +172,7 @@ async def get_enriched_cart(db: AsyncSession, customer_id: int) -> CartSummaryOu
                 is_active=bool(prod.is_active),
                 images=images,
                 selected_options=row.selected_options,
+                item_token=row.item_token,
                 warning=warning,
             )
         )
@@ -209,6 +210,7 @@ async def update_cart_item_quantity(
             details={"available": available, "requested": quantity},
         )
     item.quantity = quantity
+    item.item_token = secrets.token_hex(16)
     await db.commit()
     return await get_enriched_cart(db, customer_id)
 
@@ -646,6 +648,7 @@ async def confirm_cart_addition(
             cart_item_id = cart_item.cart_item_id
         else:
             existing.quantity = final_qty
+            existing.item_token = secrets.token_hex(16)
             if conf.selected_options:
                 existing.selected_options = conf.selected_options
             await db.flush()

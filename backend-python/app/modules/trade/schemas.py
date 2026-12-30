@@ -17,6 +17,7 @@ class OrderPreviewItemOut(BaseModel):
     merchant_id: int | None = None
     product_name: str
     selected_options: str | None = None
+    item_token: str | None = None
     quantity: int
     unit_price: str
     unit_price_cents: int
@@ -58,6 +59,7 @@ class ExpectedOrderItem(BaseModel):
     quantity: int = Field(ge=1, le=99)
     unit_price_cents: int = Field(ge=0)
     selected_options: str | None = None
+    item_token: str | None = Field(default=None, max_length=64)
 
 
 class OrderCreateRequest(BaseModel):
