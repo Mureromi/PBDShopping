@@ -4,6 +4,7 @@ import secrets
 from datetime import datetime
 from decimal import Decimal
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -28,6 +29,8 @@ from app.core.database import Base
 MoneyCol = Integer
 # Use native JSONB on PostgreSQL (supports GIN indexes and @> containment) and JSON on SQLite.
 JsonBCol = JSON().with_variant(JSONB(), "postgresql")
+# Use native pgvector vector(512) on PostgreSQL and TEXT on SQLite (for schema parity).
+Embedding512Col = Text().with_variant(Vector(512), "postgresql")
 
 
 class Admin(Base):
@@ -756,4 +759,33 @@ class InventoryLedger(Base):
     idempotency_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
     note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+# ---------------------------------------------------------------------------
+# P2.1 Product Embeddings (pgvector HNSW + BGE-small-zh-v1.5 ONNX Runtime)
+# ---------------------------------------------------------------------------
+
+
+class ProductEmbedding(Base):
+    __tablename__ = "product_embeddings"
+    __table_args__ = (
+        CheckConstraint("embedding_dim > 0", name="ck_product_embeddings_dim_pos"),
+        CheckConstraint("product_version >= 1", name="ck_product_embeddings_version_pos"),
+        Index("idx_product_embeddings_model_ver", "model_name", "product_version"),
+    )
+
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("product.ProductID", ondelete="CASCADE"), primary_key=True
+    )
+    model_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    embedding_dim: Mapped[int] = mapped_column(Integer, nullable=False, default=512)
+    product_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    embedding: Mapped[str] = mapped_column(Embedding512Col, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
 

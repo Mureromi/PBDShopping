@@ -1,0 +1,283 @@
+{
+  "dataset_version": "p21-semantic-v1.0",
+  "snapshot_sha256": "0ce4fe1c79404ba9b320d8143e1fef025bf7f06b1582ef7f3c0137d985a003b4",
+  "annotation_disclaimer": "P2.1 中文口语/低词面重叠语义检索补充评测集（16 条有答案语义改写 + 4 条目录外无答案负例），基于 seed=2026 固定商品目录人工核对初标；不替代冻结主评测集 eval_dataset.json。",
+  "split_counts": {
+    "dev": 0,
+    "test": 20
+  },
+  "queries": [
+    {
+      "query_id": "sem_01",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "坐高铁上班装包里不滴水的喝茶容器",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "101": 2,
+        "103": 2,
+        "1006": 1,
+        "1014": 1,
+        "104": 1
+      },
+      "unanswerable": false,
+      "notes": "零/低词面重叠：高铁通勤防漏茶饮容器"
+    },
+    {
+      "query_id": "sem_02",
+      "split": "test",
+      "type": "semantic_constraint",
+      "query": "200元以内送爸妈长辈的茗品伴手礼，不要保健品",
+      "expected_constraints": {
+        "max_price_cents": 20000,
+        "max_price_inclusive": true,
+        "exclude_categories": [
+          "保健品"
+        ]
+      },
+      "relevant_grades": {
+        "301": 2,
+        "302": 1,
+        "1027": 2,
+        "1028": 1,
+        "1034": 1
+      },
+      "unanswerable": false,
+      "notes": "口语礼物表达 + 价格上限 + 排除保健品"
+    },
+    {
+      "query_id": "sem_03",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "开会隔绝外界吵闹声的无线听音装备",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "401": 2,
+        "1110": 2,
+        "1118": 2,
+        "1126": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“降噪/耳机”字样的同义改写"
+    },
+    {
+      "query_id": "sem_04",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "在家地板上做拉伸练核心防摔打滑的铺垫",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1131": 2,
+        "1139": 2,
+        "1147": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“瑜伽垫”字样的运动场景改写"
+    },
+    {
+      "query_id": "sem_05",
+      "split": "test",
+      "type": "semantic_constraint",
+      "query": "冬天护着脖子御寒防风的柔软针织小物，只要有货",
+      "expected_constraints": {
+        "in_stock_only": true
+      },
+      "relevant_grades": {
+        "1048": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“围巾”；#1040 零库存必须被排除"
+    },
+    {
+      "query_id": "sem_06",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "一个人做热汤煮面用的日式小锅",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1094": 2,
+        "1102": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“雪平锅/手工锤纹”"
+    },
+    {
+      "query_id": "sem_07",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "放工位吹风没有噪音的小型送风电器",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1095": 2,
+        "1103": 2
+      },
+      "unanswerable": false,
+      "notes": "对应静音桌面空气循环扇"
+    },
+    {
+      "query_id": "sem_08",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "中老年人平时保养膝盖骨节的膳食营养",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1173": 2,
+        "1181": 2,
+        "1189": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“氨糖/软骨素/钙片”"
+    },
+    {
+      "query_id": "sem_09",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "晚上半夜冲配方奶粉控制水温的育儿帮手",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1057": 2,
+        "1065": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“恒温/调奶器”"
+    },
+    {
+      "query_id": "sem_10",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "出差给电脑手机同时快速回血的小巧电源插头",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1111": 2,
+        "1119": 2,
+        "1127": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“65W/氮化镓/快充头”"
+    },
+    {
+      "query_id": "sem_11",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "把笔记本垫高避免低头颈椎酸的金属架子",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1116": 2,
+        "1124": 2
+      },
+      "unanswerable": false,
+      "notes": "对应铝合金笔记本支架"
+    },
+    {
+      "query_id": "sem_12",
+      "split": "test",
+      "type": "semantic_constraint",
+      "query": "图书馆办公点按不发出咔哒声的无线指针设备，仅看有货",
+      "expected_constraints": {
+        "in_stock_only": true
+      },
+      "relevant_grades": {
+        "1114": 2,
+        "1122": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“鼠标/静音”；#1130 零库存必须被排除"
+    },
+    {
+      "query_id": "sem_13",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "坐飞机托运前称一下箱子多重避免超重的随身工具",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1153": 2,
+        "1161": 2,
+        "1169": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“行李箱/电子秤”"
+    },
+    {
+      "query_id": "sem_14",
+      "split": "test",
+      "type": "semantic_constraint",
+      "query": "出门逛街既能挡雨又能遮太阳的便携雨具，有货",
+      "expected_constraints": {
+        "in_stock_only": true
+      },
+      "relevant_grades": {
+        "1154": 2,
+        "1162": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“折叠/晴雨/伞”；#1170 零库存必须被排除"
+    },
+    {
+      "query_id": "sem_15",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "密封保存咖啡豆防受潮跑味的储物罐",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1091": 2,
+        "1099": 2,
+        "1107": 2
+      },
+      "unanswerable": false,
+      "notes": "对应双层抽真空咖啡罐"
+    },
+    {
+      "query_id": "sem_16",
+      "split": "test",
+      "type": "semantic_scene",
+      "query": "旅游带出门能折起来快速弄干头发的小电器",
+      "expected_constraints": {},
+      "relevant_grades": {
+        "1079": 2,
+        "1087": 2
+      },
+      "unanswerable": false,
+      "notes": "不出现“吹风机/负离子”"
+    },
+    {
+      "query_id": "sem_u01",
+      "split": "test",
+      "type": "semantic_unanswerable",
+      "query": "家用全自动洗碗机",
+      "expected_constraints": {},
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "目录中不存在大型厨电洗碗机"
+    },
+    {
+      "query_id": "sem_u02",
+      "split": "test",
+      "type": "semantic_unanswerable",
+      "query": "山地越野自行车",
+      "expected_constraints": {},
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "目录中不存在自行车类商品"
+    },
+    {
+      "query_id": "sem_u03",
+      "split": "test",
+      "type": "semantic_unanswerable",
+      "query": "猫咪冻干零食",
+      "expected_constraints": {},
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "目录中不存在宠物食品"
+    },
+    {
+      "query_id": "sem_u04",
+      "split": "test",
+      "type": "semantic_unanswerable",
+      "query": "全自动扫地机器人",
+      "expected_constraints": {},
+      "relevant_grades": {},
+      "unanswerable": true,
+      "notes": "目录中不存在扫地机器人"
+    }
+  ]
+}

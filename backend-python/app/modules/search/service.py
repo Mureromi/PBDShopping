@@ -13,6 +13,7 @@ from app.core.exceptions import AppError
 from app.core.logging import get_logger, trace_id_var
 from app.core.money import cents_to_yuan_str
 from app.models.entities import Product, ProductCategory
+from app.modules.search.bge_onnx import BgeOnnxEncoder
 from app.modules.search.bm25_index import BM25SearchIndex, IndexedDocument
 from app.modules.search.parser import (
     SUPPORTED_FILTER_KEYS,
@@ -20,6 +21,7 @@ from app.modules.search.parser import (
     normalize_units,
     parse_query_and_filters,
 )
+from app.modules.search.pgvector_store import PgVectorProductStore
 from app.modules.search.schemas import (
     ChannelRanks,
     RelaxationSuggestion,
@@ -37,30 +39,122 @@ CHANNEL_TOP_K = 60
 
 
 class SearchEngineManager:
-    """Manages local BM25 and deterministic dense vector indexes with truthful fallback states."""
+    """Manages local BM25, local TF-IDF dense vector, and PostgreSQL pgvector HNSW (BGE ONNX) backends."""
 
     def __init__(self) -> None:
         self.bm25 = BM25SearchIndex()
         self.vector = LocalDenseVectorIndex(dim=1024)
+        self.bge_encoder = self._build_bge_encoder()
+        self.pgvector_store = PgVectorProductStore()
+        self._pgvector_ready: bool = False
+        self._pgvector_doc_count: int = 0
         self.force_vector_unavailable: bool = False
         self.force_bm25_unavailable: bool = False
         self._last_index_dir: Path | None = None
 
+    @staticmethod
+    def _build_bge_encoder() -> BgeOnnxEncoder:
+        s = get_settings()
+        return BgeOnnxEncoder(
+            model_dir=s.embedding_model_dir,
+            model_name=s.embedding_model_name,
+            dim=s.embedding_dim,
+            max_length=s.embedding_max_length,
+            batch_size=s.embedding_batch_size,
+            intra_op_threads=s.embedding_intra_op_threads,
+            query_instruction=s.embedding_query_instruction,
+        )
+
+    def _sync_encoder_settings(self) -> None:
+        s = get_settings()
+        self.bge_encoder.configure(
+            model_dir=s.embedding_model_dir,
+            model_name=s.embedding_model_name,
+            dim=s.embedding_dim,
+            max_length=s.embedding_max_length,
+            batch_size=s.embedding_batch_size,
+            intra_op_threads=s.embedding_intra_op_threads,
+            query_instruction=s.embedding_query_instruction,
+        )
+
     def get_index_dir(self) -> Path:
         return Path(get_settings().search_index_dir)
 
-    async def build_from_db(self, db: AsyncSession, index_dir: Path | None = None) -> dict[str, Any]:
-        target_dir = index_dir or self.get_index_dir()
+    def resolve_vector_backend(self, dialect: str) -> str:
+        """Return 'pgvector_bge' or 'local_tfidf' truthfully based on dialect, config, and model files."""
+        self._sync_encoder_settings()
+        mode = get_settings().search_embedding_backend
+        if mode == "local_tfidf":
+            return "local_tfidf"
+        if mode == "bge_onnx":
+            return "pgvector_bge" if dialect == "postgresql" else "local_tfidf"
+        # mode == "auto"
+        if dialect == "postgresql" and self.bge_encoder.is_model_present():
+            return "pgvector_bge"
+        return "local_tfidf"
+
+    def active_vector_info(self, dialect: str) -> dict[str, Any]:
+        backend = self.resolve_vector_backend(dialect)
+        if backend == "pgvector_bge":
+            s = get_settings()
+            info = self.bge_encoder.info()
+            model_present = bool(info["model_present"])
+            info.update(
+                {
+                    "backend": "pgvector_bge",
+                    "ef_search": s.pgvector_hnsw_ef_search,
+                    "min_cosine_sim": s.pgvector_min_cosine_sim,
+                    "doc_count": self._pgvector_doc_count,
+                    "model_loaded": self.bge_encoder.is_loaded,
+                    "ready": bool(
+                        self._pgvector_ready and self._pgvector_doc_count > 0 and model_present
+                    ),
+                }
+            )
+            return info
+        info = dict(self.vector.info())
+        info["backend"] = "local_tfidf"
+        return info
+
+    async def _load_active_products_for_index(self, db: AsyncSession) -> list[Product]:
         stmt = (
             select(Product)
             .where(Product.is_active.is_(True))
             .options(
                 selectinload(Product.category),
                 selectinload(Product.specs),
+                selectinload(Product.skus),
             )
             .order_by(Product.product_id.asc())
         )
-        products = list((await db.execute(stmt)).scalars().all())
+        return list((await db.execute(stmt)).scalars().all())
+
+    async def ensure_pgvector_synced(
+        self, db: AsyncSession, *, force: bool = False
+    ) -> dict[str, Any]:
+        self._sync_encoder_settings()
+        products = await self._load_active_products_for_index(db)
+        sync_stats = await self.pgvector_store.sync_products(
+            db, products, self.bge_encoder, force=force
+        )
+        self._pgvector_doc_count = await self.pgvector_store.count_ready(
+            db, self.bge_encoder.model_name
+        )
+        self._pgvector_ready = self._pgvector_doc_count > 0
+        sync_stats["doc_count"] = self._pgvector_doc_count
+        sync_stats["ready"] = self._pgvector_ready
+        return sync_stats
+
+    async def build_from_db(
+        self,
+        db: AsyncSession,
+        index_dir: Path | None = None,
+        *,
+        force_embeddings: bool = False,
+    ) -> dict[str, Any]:
+        target_dir = index_dir or self.get_index_dir()
+        dialect = db.get_bind().dialect.name
+        products = await self._load_active_products_for_index(db)
         docs = [
             IndexedDocument(
                 product_id=p.product_id,
@@ -75,15 +169,31 @@ class SearchEngineManager:
         self.bm25.build_and_save(docs, target_dir)
         self.vector.build_and_save(docs, target_dir)
         self._last_index_dir = target_dir
-        return {
+
+        pgv_sync: dict[str, Any] | None = None
+        if self.resolve_vector_backend(dialect) == "pgvector_bge":
+            pgv_sync = await self.pgvector_store.sync_products(
+                db, products, self.bge_encoder, force=force_embeddings
+            )
+            self._pgvector_doc_count = await self.pgvector_store.count_ready(
+                db, self.bge_encoder.model_name
+            )
+            self._pgvector_ready = self._pgvector_doc_count > 0
+
+        out: dict[str, Any] = {
             "doc_count": len(docs),
             "bm25_version": self.bm25.INDEX_VERSION,
-            "vector_info": self.vector.info(),
+            "vector_info": self.active_vector_info(dialect),
+            "local_vector_info": self.vector.info(),
             "index_dir": str(target_dir),
         }
+        if pgv_sync is not None:
+            out["pgvector_sync"] = pgv_sync
+        return out
 
     def load_or_check(self, index_dir: Path | None = None) -> None:
         target_dir = index_dir or self.get_index_dir()
+        self._sync_encoder_settings()
         if not self.bm25.ready:
             self.bm25.load(target_dir)
         if not self.vector.ready:
@@ -457,6 +567,10 @@ async def execute_search(
     applied_filters = parsed.to_applied_filters(id_to_name)
     search_scope = "category" if parsed.category_ids else "global"
 
+    dialect = db.get_bind().dialect.name
+    rrf_k = get_settings().search_rrf_k
+    vec_backend = eng.resolve_vector_backend(dialect)
+
     if not raw_q and not parsed.has_any_filter():
         return SearchResponse(
             items=[],
@@ -467,8 +581,8 @@ async def execute_search(
             trace_id=trace_id_var.get(),
             parsed_text_query="",
             search_scope=search_scope,
-            rrf_k=RRF_K,
-            embedding_info=eng.vector.info(),
+            rrf_k=rrf_k,
+            embedding_info=eng.active_vector_info(dialect),
         )
 
     if parsed.conflict:
@@ -485,7 +599,7 @@ async def execute_search(
             suggestions=_build_relaxation_suggestions(parsed),
         )
 
-    # Filter-only query (no text tokens left after extracting budget/exclusion/stock): query SQLite directly.
+    # Filter-only query (no text tokens left after extracting budget/exclusion/stock): query DB directly.
     if not parsed.text_query.strip():
         stmt = _load_product_stmt().where(Product.is_active.is_(True)).order_by(Product.product_id.asc())
         all_rows = list((await db.execute(stmt)).scalars().all())
@@ -511,16 +625,17 @@ async def execute_search(
             suggestions=_build_relaxation_suggestions(parsed) if not items else [],
         )
 
-    # Attempt to lazily load or rebuild missing indexes once at startup/first query
+    # Attempt to lazily load missing local indexes once at startup/first query
     if not eng.force_bm25_unavailable and not eng.bm25.ready:
         eng.bm25.load(eng.get_index_dir())
-    if not eng.force_vector_unavailable and not eng.vector.ready:
+    if vec_backend == "local_tfidf" and not eng.force_vector_unavailable and not eng.vector.ready:
         eng.vector.load(eng.get_index_dir())
 
     bm25_hits: list[tuple[int, float]] = []
     vec_hits: list[tuple[int, float]] = []
     bm25_ok = False
     vec_ok = False
+    active_vector_source: str | None = None
     degradation_reasons: list[str] = []
 
     use_bm25 = req.mode in ("auto", "hybrid", "bm25")
@@ -540,9 +655,35 @@ async def execute_search(
     if use_vec:
         if eng.force_vector_unavailable:
             degradation_reasons.append("vector_unavailable")
+        elif vec_backend == "pgvector_bge":
+            try:
+                cnt = await eng.pgvector_store.count_ready(db, eng.bge_encoder.model_name)
+                eng._pgvector_doc_count = cnt
+                if cnt <= 0:
+                    raise RuntimeError("pgvector_embeddings_empty")
+                if not eng.bge_encoder.ensure_loaded():
+                    raise RuntimeError(
+                        eng.bge_encoder._last_error or "bge_onnx_model_unavailable"
+                    )
+                vec_hits = await eng.pgvector_store.search(
+                    db,
+                    parsed.text_query,
+                    eng.bge_encoder,
+                    top_k=CHANNEL_TOP_K,
+                )
+                eng._pgvector_ready = True
+                active_vector_source = eng.bge_encoder.SOURCE
+                vec_ok = True
+            except Exception as exc:
+                if db.in_transaction():
+                    await db.rollback()
+                eng._pgvector_ready = False
+                logger.warning("pgvector_search_failed", error=str(exc))
+                degradation_reasons.append("vector_unavailable")
         else:
             try:
                 vec_hits = eng.vector.search(parsed.text_query, top_k=CHANNEL_TOP_K)
+                active_vector_source = eng.vector.VECTOR_SOURCE
                 vec_ok = True
             except Exception as exc:
                 logger.warning("vector_search_failed", error=str(exc))
@@ -561,7 +702,7 @@ async def execute_search(
         else:
             effective_mode = "db_fallback"
 
-    # If text index failed (db_fallback), fall back to live SQLite LIKE (constraints STILL enforced!)
+    # If text index failed (db_fallback), fall back to live DB LIKE (constraints STILL enforced!)
     if effective_mode == "db_fallback":
         raw_cands = await _db_like_candidates(db, parsed.text_query)
         items = []
@@ -590,7 +731,7 @@ async def execute_search(
             excluded_summary=[f"{k}: {v}" for k, v in sorted(excl_counts.items())],
             suggestions=_build_relaxation_suggestions(parsed) if not items else [],
             degradation_reason=",".join(degradation_reasons) or "text_index_unavailable",
-            embedding_info=eng.vector.info(),
+            embedding_info=eng.active_vector_info(dialect),
             clarification_hint=_build_clarification_hint(parsed),
         )
 
@@ -605,9 +746,9 @@ async def execute_search(
         b_rank, b_score = bm25_rank_map.get(pid, (None, None))
         v_rank, v_score = vec_rank_map.get(pid, (None, None))
         if b_rank is not None:
-            score += 1.0 / (RRF_K + b_rank)
+            score += 1.0 / (rrf_k + b_rank)
         if v_rank is not None:
-            score += 1.0 / (RRF_K + v_rank)
+            score += 1.0 / (rrf_k + v_rank)
         fused.append(
             (
                 score,
@@ -623,7 +764,7 @@ async def execute_search(
         )
     fused.sort(key=lambda t: (-t[0], t[1]))
 
-    # Re-verify ALL candidates directly against live SQLite records!
+    # Re-verify ALL candidates directly against live DB records!
     products_by_id: dict[int, Product] = {}
     if candidate_ids:
         stmt = _load_product_stmt(list(candidate_ids))
@@ -647,10 +788,13 @@ async def execute_search(
             rk = rel_reason or "weak_relevance"
             excl_counts[rk] = excl_counts.get(rk, 0) + 1
             continue
-        # Generic hash-collision guard for local hashed TF-IDF dense vectorizer:
-        # vector-only hits (not matched by BM25) must share at least one real unhashed token/n-gram
-        # (including transparent INTENT_EXPANSIONS) with the query text.
-        if ch_ranks.bm25_rank is None and ch_ranks.vector_rank is not None:
+        # Generic hash-collision guard applies ONLY to local hashed TF-IDF dense vectorizer,
+        # NEVER to neural BGE-small-zh-v1.5 embeddings (which legitimately match zero-overlap paraphrases).
+        if (
+            active_vector_source == eng.vector.VECTOR_SOURCE
+            and ch_ranks.bm25_rank is None
+            and ch_ranks.vector_rank is not None
+        ):
             doc_text = _product_searchable_text(product)
             if not eng.vector.has_unhashed_overlap(parsed.text_query, doc_text):
                 excl_counts["vector_hash_collision"] = excl_counts.get("vector_hash_collision", 0) + 1
@@ -670,8 +814,8 @@ async def execute_search(
         excluded_summary=[f"{k}: {v}" for k, v in sorted(excl_counts.items())],
         suggestions=_build_relaxation_suggestions(parsed) if not verified_items else [],
         degradation_reason=",".join(degradation_reasons) if degradation_reasons else None,
-        rrf_k=RRF_K if effective_mode == "hybrid" else None,
-        embedding_info=eng.vector.info() if vec_ok or use_vec else None,
+        rrf_k=rrf_k if effective_mode == "hybrid" else None,
+        embedding_info=eng.active_vector_info(dialect) if vec_ok or use_vec else None,
         clarification_hint=_build_clarification_hint(parsed),
     )
 

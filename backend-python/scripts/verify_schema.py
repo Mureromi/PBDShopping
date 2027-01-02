@@ -16,7 +16,7 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-EXPECTED_REVISION = "d8f1b3c5e219"
+EXPECTED_REVISION = "e2a4c7d9f301"
 EXPECTED_TABLES = (
     "alembic_version",
     "admin",
@@ -37,6 +37,7 @@ EXPECTED_TABLES = (
     "payment_event",
     "policy_chunk",
     "product",
+    "product_embeddings",
     "product_skus",
     "product_spec",
     "productcategory",
@@ -204,6 +205,7 @@ async def verify_postgres_db(database_url: str) -> dict:
         "uq_user_addresses_one_default_pg_present": False,
         "uq_product_skus_one_default_pg_present": False,
         "uq_refunds_one_pending_per_order_pg_present": False,
+        "idx_product_embeddings_hnsw_cosine_present": False,
         "idempotency_has_payload": False,
         "sequences": {},
         "ok": False,
@@ -402,6 +404,25 @@ async def verify_postgres_db(database_url: str) -> dict:
             if not refund_pend_uq:
                 errors.append(
                     "Missing P1.3 partial unique index uq_refunds_one_pending_per_order_pg on refunds"
+                )
+
+            if "product_embeddings" in table_set:
+                emb_cnt = int(
+                    (await conn.execute(text('SELECT COUNT(*) FROM "product_embeddings"'))).scalar_one()
+                )
+                result["counts"]["product_embeddings"] = emb_cnt
+
+            emb_idxs = idx_by_table.get("product_embeddings", [])
+            emb_hnsw_ok = any(
+                name == "idx_product_embeddings_hnsw_cosine"
+                and "USING hnsw" in idef
+                and "vector_cosine_ops" in idef
+                for name, _, idef in emb_idxs
+            )
+            result["idx_product_embeddings_hnsw_cosine_present"] = emb_hnsw_ok
+            if not emb_hnsw_ok:
+                errors.append(
+                    "Missing P2.1 HNSW cosine index idx_product_embeddings_hnsw_cosine on product_embeddings"
                 )
 
             for tbl, pk_col in PG_SEQUENCE_CHECKS:

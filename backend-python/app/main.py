@@ -124,6 +124,10 @@ async def lifespan(_app: FastAPI):
                 bm25_docs=search_engine.bm25.doc_count,
                 vector_info=search_engine.vector.info(),
             )
+            if dialect == "postgresql" and search_engine.resolve_vector_backend("postgresql") == "pgvector_bge":
+                async with get_session_factory()() as db:
+                    pgv_info = await search_engine.ensure_pgvector_synced(db)
+                logger.info("pgvector_embeddings_checked", **pgv_info)
     except Exception as exc:
         # Index build issues degrade search truthfully; DB readiness remains separate.
         logger.warning("search_index_init_failed", error=str(exc))
@@ -154,8 +158,8 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
-        version="2.0.0-p1.3",
-        description="拼宝东智能商城 FastAPI 后端 v2（P1.3：库存流水、退款、订单状态机与 PG FOR UPDATE SKIP LOCKED 并发体系）",
+        version="2.0.0-p2.1",
+        description="拼宝东智能商城 FastAPI 后端 v2（P2.1：pgvector HNSW + BGE-small-zh ONNX + BM25 RRF 混合检索）",
         lifespan=lifespan,
     )
 
@@ -199,7 +203,7 @@ def create_app() -> FastAPI:
         return {
             "status": "ok",
             "service": settings.app_name,
-            "version": f"2.0.0-p1.3-{settings.db_dialect}",
+            "version": f"2.0.0-p2.1-{settings.db_dialect}",
             "trace_id": trace_id_var.get(),
         }
 

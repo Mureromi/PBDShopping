@@ -35,7 +35,7 @@ from app.modules.trade.service import (
     reset_sweep_backoff,
 )
 from scripts.pg_concurrency_stress import run_all_stress_scenarios
-from scripts.verify_schema import EXPECTED_REVISION, verify_postgres_db
+from scripts.verify_schema import EXPECTED_REVISION, EXPECTED_TABLES, verify_postgres_db
 
 DEFAULT_TEST_PG_URL = "postgresql+asyncpg://pbd:pbd_pg_dev_2026@127.0.0.1:5432/pbd_shopping_test"
 TEST_PG_URL = os.getenv("TEST_POSTGRES_URL", DEFAULT_TEST_PG_URL)
@@ -897,12 +897,12 @@ async def test_p13_alembic_roundtrip_with_p13_statuses() -> None:
         finally:
             await eng.dispose()
 
-        # Re-upgrade c4e8a91d2f07 -> d8f1b3c5e219 and verify full schema
+        # Re-upgrade c4e8a91d2f07 -> EXPECTED_REVISION and verify full schema
         await asyncio.to_thread(command.upgrade, cfg, EXPECTED_REVISION)
         ver = await verify_postgres_db(TEST_PG_URL)
         assert ver["ok"] is True, ver["errors"]
         assert ver["revision"] == EXPECTED_REVISION
-        assert ver["tables_count"] == 29
+        assert ver["tables_count"] == len(EXPECTED_TABLES)
         assert ver["uq_refunds_one_pending_per_order_pg_present"] is True
     finally:
         _restore_app_env(old)

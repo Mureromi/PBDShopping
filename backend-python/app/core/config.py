@@ -55,6 +55,25 @@ class Settings(BaseSettings):
     search_index_dir: str = str(BACKEND_ROOT / "data" / "search_index")
     static_dir: str = str(BACKEND_ROOT / "static")
 
+    # P2.1 BGE-small-zh-v1.5 (ONNX Runtime) + pgvector HNSW retrieval settings
+    search_embedding_backend: str = "auto"  # auto | bge_onnx | local_tfidf
+    embedding_model_name: str = "BAAI/bge-small-zh-v1.5"
+    embedding_hf_repo: str = "Xenova/bge-small-zh-v1.5"
+    embedding_hf_endpoint: str = "https://huggingface.co"
+    embedding_onnx_file: str = "onnx/model.onnx"
+    embedding_model_dir: str = str(BACKEND_ROOT / "data" / "models" / "bge-small-zh-v1.5")
+    embedding_dim: int = 512
+    embedding_max_length: int = 256
+    embedding_batch_size: int = 32
+    embedding_intra_op_threads: int = 2
+    embedding_query_instruction: str = "为这个句子生成表示以用于检索相关文章："
+    embedding_auto_download: bool = False
+    pgvector_hnsw_m: int = 16
+    pgvector_hnsw_ef_construction: int = 64
+    pgvector_hnsw_ef_search: int = 64
+    pgvector_min_cosine_sim: float = 0.35
+    search_rrf_k: int = 60
+
     # Rate limit settings (requests per window seconds)
     rate_limit_login: int = 20
     rate_limit_search: int = 120
@@ -67,6 +86,56 @@ class Settings(BaseSettings):
     order_timeout_sweep_enabled: bool = True
     order_timeout_sweep_seconds: float = 10.0
     order_timeout_sweep_batch_size: int = 100
+
+    @field_validator("search_embedding_backend")
+    @classmethod
+    def validate_embedding_backend(cls, v: str) -> str:
+        norm = str(v or "auto").strip().lower()
+        if norm not in ("auto", "bge_onnx", "local_tfidf"):
+            raise ValueError("search_embedding_backend must be one of: auto, bge_onnx, local_tfidf")
+        return norm
+
+    @field_validator("embedding_max_length")
+    @classmethod
+    def validate_embedding_max_length(cls, v: int) -> int:
+        if v < 16 or v > 512:
+            raise ValueError("embedding_max_length must be between 16 and 512")
+        return v
+
+    @field_validator("embedding_batch_size")
+    @classmethod
+    def validate_embedding_batch_size(cls, v: int) -> int:
+        if v < 1 or v > 256:
+            raise ValueError("embedding_batch_size must be between 1 and 256")
+        return v
+
+    @field_validator("embedding_intra_op_threads")
+    @classmethod
+    def validate_embedding_intra_op_threads(cls, v: int) -> int:
+        if v < 1 or v > 32:
+            raise ValueError("embedding_intra_op_threads must be between 1 and 32")
+        return v
+
+    @field_validator("pgvector_hnsw_ef_search")
+    @classmethod
+    def validate_hnsw_ef_search(cls, v: int) -> int:
+        if v < 1 or v > 1000:
+            raise ValueError("pgvector_hnsw_ef_search must be between 1 and 1000")
+        return v
+
+    @field_validator("pgvector_min_cosine_sim")
+    @classmethod
+    def validate_min_cosine_sim(cls, v: float) -> float:
+        if v < -1.0 or v > 1.0:
+            raise ValueError("pgvector_min_cosine_sim must be between -1.0 and 1.0")
+        return float(v)
+
+    @field_validator("search_rrf_k")
+    @classmethod
+    def validate_search_rrf_k(cls, v: int) -> int:
+        if v < 1 or v > 1000:
+            raise ValueError("search_rrf_k must be between 1 and 1000")
+        return v
 
     @field_validator("order_ttl_seconds")
     @classmethod
