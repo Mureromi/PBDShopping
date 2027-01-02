@@ -11,7 +11,14 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import AppError, ForbiddenError, NotFoundError
 from app.core.money import cents_to_yuan_float, cents_to_yuan_str
-from app.models.entities import Inventory, MerchantProfile, Product, ProductCategory, ProductSku
+from app.models.entities import (
+    Inventory,
+    InventoryLedger,
+    MerchantProfile,
+    Product,
+    ProductCategory,
+    ProductSku,
+)
 from app.modules.catalog.schemas import (
     CategoryV1Response,
     LegacyProductInfo,
@@ -289,9 +296,13 @@ async def create_merchant_sku(
 ) -> ProductSkuV1:
     await _ensure_active_merchant(db, merchant_id)
     is_pg = db.get_bind().dialect.name != "sqlite"
-    prod_stmt = select(Product).where(Product.product_id == product_id)
+    prod_stmt = (
+        select(Product)
+        .where(Product.product_id == product_id)
+        .execution_options(populate_existing=True)
+    )
     if is_pg:
-        prod_stmt = prod_stmt.with_for_update()
+        prod_stmt = prod_stmt.with_for_update(key_share=True)
     prod = (await db.execute(prod_stmt)).scalar_one_or_none()
     if prod is None:
         raise NotFoundError("商品不存在")
@@ -304,7 +315,7 @@ async def create_merchant_sku(
             select(ProductSku.sku_id)
             .where(ProductSku.product_id == product_id)
             .order_by(ProductSku.sku_id.asc())
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
 
     norm_spec = normalize_spec_combination(req.spec_combination)
@@ -369,6 +380,24 @@ async def create_merchant_sku(
     if req.is_default:
         prod.price = int(req.price_cents)
     await db.flush()
+    if int(req.available) > 0:
+        db.add(
+            InventoryLedger(
+                product_id=product_id,
+                sku_id=int(sku.sku_id),
+                event_type="MERCHANT_ADJUST",
+                delta_available=int(req.available),
+                delta_reserved=0,
+                delta_sold=0,
+                after_available=int(sku.available),
+                after_reserved=0,
+                after_sold=0,
+                actor_type="merchant",
+                actor_id=merchant_id,
+                idempotency_ref=f"merchant:{merchant_id}:sku_create:{int(sku.sku_id)}",
+                note=f"商家创建 SKU {sku.sku_code} 初始库存",
+            )
+        )
     await _refresh_product_spec_dimensions(db, prod)
     try:
         await db.commit()
@@ -395,9 +424,13 @@ async def update_merchant_sku(
         raise NotFoundError("SKU 不存在")
 
     is_pg = db.get_bind().dialect.name != "sqlite"
-    prod_stmt = select(Product).where(Product.product_id == int(sku_pid))
+    prod_stmt = (
+        select(Product)
+        .where(Product.product_id == int(sku_pid))
+        .execution_options(populate_existing=True)
+    )
     if is_pg:
-        prod_stmt = prod_stmt.with_for_update()
+        prod_stmt = prod_stmt.with_for_update(key_share=True)
     prod = (await db.execute(prod_stmt)).scalar_one_or_none()
     if prod is None:
         raise NotFoundError("商品不存在")
@@ -408,9 +441,10 @@ async def update_merchant_sku(
         select(ProductSku)
         .where(ProductSku.product_id == int(sku_pid))
         .order_by(ProductSku.sku_id.asc())
+        .execution_options(populate_existing=True)
     )
     if is_pg:
-        sku_rows_stmt = sku_rows_stmt.with_for_update()
+        sku_rows_stmt = sku_rows_stmt.with_for_update(key_share=True)
     product_skus = list((await db.execute(sku_rows_stmt)).scalars().all())
     sku = next((s for s in product_skus if int(s.sku_id) == int(sku_id)), None)
     if sku is None:
@@ -454,9 +488,36 @@ async def update_merchant_sku(
             status_code=status.HTTP_409_CONFLICT,
         )
 
+    if req.is_default is True or (sku.is_default and req.price_cents is not None):
+        prod.price = int(sku.price_cents)
+
+    delta_applied = False
     if req.available is not None:
         delta = int(req.available) - int(sku.available)
         if delta != 0:
+            sku_upd = await db.execute(
+                update(ProductSku)
+                .where(and_(ProductSku.sku_id == int(sku.sku_id), ProductSku.available + delta >= 0))
+                .values(
+                    available=ProductSku.available + delta,
+                    version=ProductSku.version + 1,
+                )
+                .returning(
+                    ProductSku.available,
+                    ProductSku.reserved,
+                    ProductSku.sold,
+                    ProductSku.version,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            sku_after = sku_upd.first()
+            if sku_after is None:
+                await db.rollback()
+                raise AppError(
+                    code="INVENTORY_CONSERVATION_ERROR",
+                    message="SKU 可售库存不足以扣减对应数量",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
             if delta < 0:
                 upd_inv = await db.execute(
                     update(Inventory)
@@ -471,17 +532,47 @@ async def update_merchant_sku(
                         status_code=status.HTTP_409_CONFLICT,
                     )
             else:
-                await db.execute(
+                upd_inv = await db.execute(
                     update(Inventory)
                     .where(Inventory.product_id == sku.product_id)
                     .values(available=Inventory.available + delta)
                 )
-            sku.available = int(req.available)
+                if upd_inv.rowcount != 1:
+                    db.add(
+                        Inventory(
+                            product_id=int(sku.product_id),
+                            available=delta,
+                            reserved=0,
+                            sold=0,
+                        )
+                    )
+            after_avail, after_resv, after_sold, after_ver = (
+                int(sku_after[0]),
+                int(sku_after[1]),
+                int(sku_after[2]),
+                int(sku_after[3]),
+            )
+            db.add(
+                InventoryLedger(
+                    product_id=int(sku.product_id),
+                    sku_id=int(sku.sku_id),
+                    event_type="MERCHANT_ADJUST",
+                    delta_available=delta,
+                    delta_reserved=0,
+                    delta_sold=0,
+                    after_available=after_avail,
+                    after_reserved=after_resv,
+                    after_sold=after_sold,
+                    actor_type="merchant",
+                    actor_id=merchant_id,
+                    idempotency_ref=f"merchant:{merchant_id}:sku_upd:{int(sku.sku_id)}:v{after_ver}:{secrets.token_hex(4)}",
+                    note=f"商家调整 SKU {sku.sku_code} 库存 ({delta:+d})",
+                )
+            )
+            delta_applied = True
 
-    if req.is_default is True or (sku.is_default and req.price_cents is not None):
-        prod.price = int(sku.price_cents)
-
-    sku.version = int(sku.version) + 1
+    if not delta_applied:
+        sku.version = int(sku.version) + 1
     await db.flush()
     await _refresh_product_spec_dimensions(db, prod)
     try:

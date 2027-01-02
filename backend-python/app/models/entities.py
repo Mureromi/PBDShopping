@@ -238,7 +238,7 @@ class Order(Base):
     __table_args__ = (
         CheckConstraint('"TotalPrice" >= 0', name="ck_orders_total_non_neg"),
         CheckConstraint(
-            "\"Status\" IN ('PENDING', 'PAID', 'CANCELLED', 'CLOSED_TIMEOUT')",
+            "\"Status\" IN ('PENDING', 'PAID', 'SHIPPED', 'COMPLETED', 'REFUNDING', 'REFUNDED', 'CANCELLED', 'CLOSED_TIMEOUT')",
             name="ck_orders_status_valid",
         ),
         Index("idx_orders_status_expires", "Status", "ExpiresAt"),
@@ -641,3 +641,119 @@ class ProductSku(Base):
     )
 
     product: Mapped[Product] = relationship(back_populates="skus")
+
+
+# ---------------------------------------------------------------------------
+# P1.3 Inventory Ledger, Refunds & Order Status State Machine Models
+# ---------------------------------------------------------------------------
+
+
+class Refund(Base):
+    __tablename__ = "refunds"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="ck_refunds_amount_pos"),
+        CheckConstraint(
+            "status IN ('PENDING', 'APPROVED', 'SUCCEEDED', 'REJECTED', 'FAILED')",
+            name="ck_refunds_status_valid",
+        ),
+        CheckConstraint(
+            "refund_type IN ('FULL', 'PARTIAL')",
+            name="ck_refunds_type_valid",
+        ),
+        UniqueConstraint("order_id", "idempotency_key", name="uq_refunds_order_idem_key"),
+        Index("idx_refunds_order_status", "order_id", "status"),
+    )
+
+    refund_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    refund_no: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    order_id: Mapped[int] = mapped_column(
+        ForeignKey("orders.OrderID", ondelete="CASCADE"), nullable=False, index=True
+    )
+    payment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payment.payment_id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("customer.CustomerID"), nullable=False, index=True
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    amount_cents: Mapped[int] = mapped_column(MoneyCol, nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING")
+    refund_type: Mapped[str] = mapped_column(String(16), nullable=False, default="FULL")
+    restock_inventory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    order_status_before_refund: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    reviewer_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    reviewer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    review_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class OrderStatusEvent(Base):
+    __tablename__ = "order_status_events"
+    __table_args__ = (
+        CheckConstraint(
+            "to_status IN ('PENDING', 'PAID', 'SHIPPED', 'COMPLETED', 'REFUNDING', 'REFUNDED', 'CANCELLED', 'CLOSED_TIMEOUT')",
+            name="ck_order_status_events_to_valid",
+        ),
+        Index("idx_order_status_events_order_created", "order_id", "created_at", "event_id"),
+    )
+
+    event_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    order_id: Mapped[int] = mapped_column(
+        ForeignKey("orders.OrderID", ondelete="CASCADE"), nullable=False, index=True
+    )
+    from_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    metadata_json: Mapped[dict[str, object] | None] = mapped_column(JsonBCol, nullable=True)
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class InventoryLedger(Base):
+    __tablename__ = "inventory_ledger"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('RESERVE', 'RELEASE_CANCEL', 'RELEASE_TIMEOUT', 'COMMIT_SOLD', "
+            "'REFUND_RESTOCK', 'MERCHANT_ADJUST', 'INIT_SEED')",
+            name="ck_inventory_ledger_event_type",
+        ),
+        UniqueConstraint("idempotency_ref", name="uq_inv_ledger_idempotency_ref"),
+        Index("idx_inv_ledger_product_created", "product_id", "created_at", "ledger_id"),
+        Index("idx_inv_ledger_sku_created", "sku_id", "created_at", "ledger_id"),
+    )
+
+    ledger_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("product.ProductID"), nullable=False, index=True
+    )
+    sku_id: Mapped[int | None] = mapped_column(
+        ForeignKey("product_skus.sku_id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("orders.OrderID", ondelete="SET NULL"), nullable=True, index=True
+    )
+    refund_id: Mapped[int | None] = mapped_column(
+        ForeignKey("refunds.refund_id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    delta_available: Mapped[int] = mapped_column(Integer, nullable=False)
+    delta_reserved: Mapped[int] = mapped_column(Integer, nullable=False)
+    delta_sold: Mapped[int] = mapped_column(Integer, nullable=False)
+    after_available: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    after_reserved: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    after_sold: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    actor_type: Mapped[str] = mapped_column(String(24), nullable=False, default="system")
+    actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    idempotency_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+

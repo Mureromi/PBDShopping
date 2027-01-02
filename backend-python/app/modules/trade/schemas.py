@@ -114,7 +114,7 @@ class OrderOut(BaseModel):
     order_no: str
     customer_id: int
     merchant_id: int
-    status: str  # PENDING | PAID | CANCELLED | CLOSED_TIMEOUT
+    status: str  # PENDING | PAID | SHIPPED | COMPLETED | REFUNDING | REFUNDED | CANCELLED | CLOSED_TIMEOUT
     total: str
     total_cents: int
     shipping_address_id: int | None = None
@@ -207,4 +207,98 @@ class ReconcileReportOut(BaseModel):
     cancelled_or_timeout_orders_count: int
     anomaly_events_count: int
     anomaly_events: list[PaymentEventOut]
+    trace_id: str
+
+
+class OrderStatusEventOut(BaseModel):
+    event_id: int
+    order_id: int
+    from_status: str | None = None
+    to_status: str
+    event_type: str
+    actor_type: str
+    actor_id: int | None = None
+    reason: str
+    metadata_json: dict[str, object] | None = None
+    trace_id: str | None = None
+    created_at: str
+
+
+class InventoryLedgerOut(BaseModel):
+    ledger_id: int
+    product_id: int
+    sku_id: int | None = None
+    order_id: int | None = None
+    refund_id: int | None = None
+    event_type: str
+    delta_available: int
+    delta_reserved: int
+    delta_sold: int
+    after_available: int | None = None
+    after_reserved: int | None = None
+    after_sold: int | None = None
+    actor_type: str
+    actor_id: int | None = None
+    idempotency_ref: str | None = None
+    note: str
+    created_at: str
+
+
+class OrderShipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    logistics_company: str | None = Field(default=None, min_length=1, max_length=100)
+    tracking_number: str | None = Field(default=None, min_length=1, max_length=50)
+    note: str = Field(default="", max_length=255)
+
+
+class OrderConfirmReceiptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    note: str = Field(default="", max_length=255)
+
+
+class RefundCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    amount_cents: int | None = Field(default=None, gt=0)
+    reason: str = Field(default="用户申请退款", min_length=1, max_length=255)
+    restock_inventory: bool | None = None
+
+
+class RefundReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    note: str = Field(default="", max_length=255)
+    restock_inventory: bool | None = None
+
+
+class RefundOut(BaseModel):
+    refund_id: int
+    refund_no: str
+    order_id: int
+    payment_id: int | None = None
+    customer_id: int
+    idempotency_key: str
+    amount: str
+    amount_cents: int
+    currency: str
+    status: str
+    refund_type: str
+    restock_inventory: bool
+    order_status_before_refund: str
+    reason: str
+    reviewer_type: str | None = None
+    reviewer_id: int | None = None
+    review_note: str | None = None
+    processed_at: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class RefundActionResultOut(BaseModel):
+    refund: RefundOut
+    order: OrderOut
+    idempotent_replay: bool = False
+    message: str
     trace_id: str

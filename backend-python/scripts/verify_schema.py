@@ -16,7 +16,7 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-EXPECTED_REVISION = "c4e8a91d2f07"
+EXPECTED_REVISION = "d8f1b3c5e219"
 EXPECTED_TABLES = (
     "alembic_version",
     "admin",
@@ -26,9 +26,11 @@ EXPECTED_TABLES = (
     "customer",
     "idempotency_key",
     "inventory",
+    "inventory_ledger",
     "logisticsinfo",
     "merchant",
     "merchant_profiles",
+    "order_status_events",
     "orderitem",
     "orders",
     "payment",
@@ -39,6 +41,7 @@ EXPECTED_TABLES = (
     "product_spec",
     "productcategory",
     "productimage",
+    "refunds",
     "returnexchange",
     "review",
     "user_addresses",
@@ -200,6 +203,7 @@ async def verify_postgres_db(database_url: str) -> dict:
         "idx_product_skus_spec_gin_present": False,
         "uq_user_addresses_one_default_pg_present": False,
         "uq_product_skus_one_default_pg_present": False,
+        "uq_refunds_one_pending_per_order_pg_present": False,
         "idempotency_has_payload": False,
         "sequences": {},
         "ok": False,
@@ -388,6 +392,17 @@ async def verify_postgres_db(database_url: str) -> dict:
             result["uq_user_addresses_one_default_pg_present"] = addr_def_uq
             if not addr_def_uq:
                 errors.append("Missing P1.2 partial unique index uq_user_addresses_one_default_pg on user_addresses")
+
+            refund_idxs = idx_by_table.get("refunds", [])
+            refund_pend_uq = any(
+                name == "uq_refunds_one_pending_per_order_pg" and is_uq
+                for name, is_uq, _ in refund_idxs
+            )
+            result["uq_refunds_one_pending_per_order_pg_present"] = refund_pend_uq
+            if not refund_pend_uq:
+                errors.append(
+                    "Missing P1.3 partial unique index uq_refunds_one_pending_per_order_pg on refunds"
+                )
 
             for tbl, pk_col in PG_SEQUENCE_CHECKS:
                 if tbl not in table_set:

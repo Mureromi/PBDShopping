@@ -24,36 +24,75 @@ from app.models.entities import (
     CartItem,
     IdempotencyKey,
     Inventory,
+    InventoryLedger,
+    LogisticsInfo,
+    MerchantProfile,
     Order,
     OrderItem,
+    OrderStatusEvent,
     Payment,
     PaymentEvent,
     Product,
     ProductSku,
+    Refund,
     User,
     UserAddress,
 )
 from app.modules.trade.schemas import (
     ExpectedOrderItem,
+    InventoryLedgerOut,
     MockPayResultOut,
+    OrderConfirmReceiptRequest,
     OrderCreateItemOverride,
     OrderCreateResultOut,
     OrderItemOut,
     OrderOut,
     OrderPreviewItemOut,
     OrderPreviewOut,
+    OrderShipRequest,
+    OrderStatusEventOut,
     PaymentEventOut,
     PaymentOut,
     ReconcileProductRow,
     ReconcileReportOut,
     ReconcileSkuRow,
+    RefundActionResultOut,
+    RefundCreateRequest,
+    RefundOut,
+    RefundReviewRequest,
     TimeoutSweepOut,
 )
+from app.modules.trade.state_machine import assert_valid_transition, record_order_status_event
 from app.modules.users.service import address_to_snapshot
 
 DEFAULT_ORDER_TTL_SECONDS = 900  # 15 minutes
 PROVIDER_MOCK = "mock_pay"
+PROVIDER_MOCK_REFUND = "mock_refund"
+ALLOWED_LEDGER_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "RESERVE",
+        "RELEASE_CANCEL",
+        "RELEASE_TIMEOUT",
+        "COMMIT_SOLD",
+        "REFUND_RESTOCK",
+        "MERCHANT_ADJUST",
+        "INIT_SEED",
+    }
+)
+_PG_INT4_MAX = 2_147_483_647
 _logger = get_logger(__name__)
+
+
+def _parse_positive_int32(raw: int | str) -> int | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if 0 < raw <= _PG_INT4_MAX else None
+    s = str(raw).strip()
+    if not s or not s.isascii() or not s.isdigit():
+        return None
+    val = int(s)
+    return val if 0 < val <= _PG_INT4_MAX else None
 
 # Serialize SQLite write sections within a single event loop so concurrent orders/payments/cancels
 # never raise spurious SQLITE_BUSY 500s while STILL using atomic conditional SQL updates.
@@ -996,8 +1035,8 @@ async def create_order_from_cart(
                         .order_by(ProductSku.sku_id.asc())
                     )
                     if is_pg:
-                        # Exclusive FOR UPDATE in sku_id ASC order prevents SHARE->UPDATE lock-upgrade deadlocks.
-                        live_sku_stmt = live_sku_stmt.with_for_update()
+                        # FOR NO KEY UPDATE in sku_id ASC order prevents SHARE->UPDATE deadlocks and FK KEY SHARE conflicts.
+                        live_sku_stmt = live_sku_stmt.with_for_update(key_share=True)
                     live_skus = {
                         int(row.sku_id): row
                         for row in (await db.execute(live_sku_stmt)).all()
@@ -1129,17 +1168,20 @@ async def create_order_from_cart(
 
                 # (b) Reserve ProductSku (ascending sku_id) FIRST, then aggregate Inventory (ascending product_id)
                 #     so all trade paths share one deadlock-free lock ordering.
+                sku_after_map: dict[int, tuple[int, int, int]] = {}
                 for sid in sorted_sku_ids:
                     q = qty_by_sku[sid]
-                    sku_upd = await db.execute(
+                    sku_res = await db.execute(
                         update(ProductSku)
                         .where(and_(ProductSku.sku_id == sid, ProductSku.available >= q))
                         .values(
                             available=ProductSku.available - q,
                             reserved=ProductSku.reserved + q,
                         )
+                        .returning(ProductSku.available, ProductSku.reserved, ProductSku.sold)
                     )
-                    if sku_upd.rowcount != 1:
+                    sku_after = sku_res.first()
+                    if sku_after is None:
                         ss = sku_snaps[sid]
                         live_avail = int(live_skus[sid].available) if sid in live_skus else ss.available
                         pname = live_names.get(ss.product_id, prod_snaps[ss.product_id].product_name)
@@ -1155,18 +1197,22 @@ async def create_order_from_cart(
                                 "requested": q,
                             },
                         )
+                    sku_after_map[sid] = (int(sku_after[0]), int(sku_after[1]), int(sku_after[2]))
 
+                inv_after_map: dict[int, tuple[int, int, int]] = {}
                 for pid in sorted_pids:
                     q = qty_by_pid[pid]
-                    upd = await db.execute(
+                    inv_res = await db.execute(
                         update(Inventory)
                         .where(and_(Inventory.product_id == pid, Inventory.available >= q))
                         .values(
                             available=Inventory.available - q,
                             reserved=Inventory.reserved + q,
                         )
+                        .returning(Inventory.available, Inventory.reserved, Inventory.sold)
                     )
-                    if upd.rowcount != 1:
+                    inv_after = inv_res.first()
+                    if inv_after is None:
                         ps = prod_snaps[pid]
                         await db.rollback()
                         fresh_inv_avail = (
@@ -1179,9 +1225,11 @@ async def create_order_from_cart(
                             status_code=status.HTTP_409_CONFLICT,
                             details={"product_id": pid, "available": live_avail, "requested": q},
                         )
+                    inv_after_map[pid] = (int(inv_after[0]), int(inv_after[1]), int(inv_after[2]))
 
                 # (c) Insert Order inside SAVEPOINT so OrderNo collisions retry cleanly without expiring state
                 order_id_val: int | None = None
+                order_no_final = ""
                 for order_no_attempt in range(max_order_no_attempts):
                     now = _utc_now_naive()
                     expires_at = now + timedelta(seconds=effective_ttl)
@@ -1203,6 +1251,7 @@ async def create_order_from_cart(
                             db.add(order_row)
                             await db.flush()
                             order_id_val = int(order_row.order_id)
+                            order_no_final = order_no
                         break
                     except IntegrityError as exc:
                         if (
@@ -1221,7 +1270,8 @@ async def create_order_from_cart(
                         raise
 
                 assert order_id_val is not None
-                # (d) Insert one OrderItem per selected cart row (preserving distinct SKUs of same SPU)
+                # (d) Insert OrderItems, InventoryLedger (one row per SKU or legacy SPU line), StatusEvent, and IdempotencyKey
+                legacy_qty_by_pid: dict[int, int] = {}
                 for cs in ordered_snaps:
                     ps = prod_snaps[cs.product_id]
                     if cs.sku_id is not None:
@@ -1231,6 +1281,7 @@ async def create_order_from_cart(
                     else:
                         unit_price = int(live_prods[cs.product_id].price)
                         spec_snap = None
+                        legacy_qty_by_pid[cs.product_id] = legacy_qty_by_pid.get(cs.product_id, 0) + cs.eff_quantity
                     db.add(
                         OrderItem(
                             order_id=order_id_val,
@@ -1242,6 +1293,60 @@ async def create_order_from_cart(
                             price=unit_price,
                         )
                     )
+                for sid in sorted_sku_ids:
+                    q = qty_by_sku[sid]
+                    pid = sku_snaps[sid].product_id
+                    aa, ar, asold = sku_after_map[sid]
+                    db.add(
+                        InventoryLedger(
+                            product_id=pid,
+                            sku_id=sid,
+                            order_id=order_id_val,
+                            event_type="RESERVE",
+                            delta_available=-q,
+                            delta_reserved=q,
+                            delta_sold=0,
+                            after_available=aa,
+                            after_reserved=ar,
+                            after_sold=asold,
+                            actor_type="customer",
+                            actor_id=customer_id,
+                            idempotency_ref=f"order:{order_id_val}:reserve:p:{pid}:s:{sid}",
+                            note=f"下单预占库存 {order_no_final}",
+                        )
+                    )
+                for pid in sorted(legacy_qty_by_pid.keys()):
+                    q = legacy_qty_by_pid[pid]
+                    aa, ar, asold = inv_after_map[pid]
+                    db.add(
+                        InventoryLedger(
+                            product_id=pid,
+                            sku_id=None,
+                            order_id=order_id_val,
+                            event_type="RESERVE",
+                            delta_available=-q,
+                            delta_reserved=q,
+                            delta_sold=0,
+                            after_available=aa,
+                            after_reserved=ar,
+                            after_sold=asold,
+                            actor_type="customer",
+                            actor_id=customer_id,
+                            idempotency_ref=f"order:{order_id_val}:reserve:p:{pid}:s:0",
+                            note=f"下单预占库存 {order_no_final}",
+                        )
+                    )
+                record_order_status_event(
+                    db,
+                    order_id=order_id_val,
+                    from_status=None,
+                    to_status="PENDING",
+                    event_type="ORDER_CREATED",
+                    actor_type="customer",
+                    actor_id=customer_id,
+                    reason="用户创建订单",
+                    metadata={"order_no": order_no_final, "total_cents": live_total_cents},
+                )
                 db.add(
                     IdempotencyKey(
                         customer_id=customer_id,
@@ -1332,8 +1437,9 @@ async def list_customer_orders(db: AsyncSession, customer_id: int, limit: int = 
 
 async def get_customer_order(db: AsyncSession, *, customer_id: int, order_ref: int | str) -> OrderOut:
     order: Order | None = None
-    if isinstance(order_ref, int) or str(order_ref).isdigit():
-        order = await db.get(Order, int(order_ref), options=[raiseload(Order.items)])
+    parsed_id = _parse_positive_int32(order_ref)
+    if parsed_id is not None:
+        order = await db.get(Order, parsed_id, options=[raiseload(Order.items)])
     else:
         order = (
             await db.execute(
@@ -1349,7 +1455,15 @@ async def get_customer_order(db: AsyncSession, *, customer_id: int, order_ref: i
     return await _serialize_order(db, order)
 
 
-async def _release_order_inventory(db: AsyncSession, order_id: int) -> None:
+async def _release_order_inventory(
+    db: AsyncSession,
+    order_id: int,
+    *,
+    event_type: str = "RELEASE_CANCEL",
+    actor_type: str = "system",
+    actor_id: int | None = None,
+    note: str = "",
+) -> None:
     items = list(
         (
             await db.execute(
@@ -1362,42 +1476,99 @@ async def _release_order_inventory(db: AsyncSession, order_id: int) -> None:
         .all()
     )
     qty_by_sku: dict[int, int] = {}
+    sku_pid_map: dict[int, int] = {}
     qty_by_pid: dict[int, int] = {}
+    legacy_qty_by_pid: dict[int, int] = {}
     for it in items:
         q = int(it.quantity)
-        qty_by_pid[int(it.product_id)] = qty_by_pid.get(int(it.product_id), 0) + q
+        pid = int(it.product_id)
+        qty_by_pid[pid] = qty_by_pid.get(pid, 0) + q
         if it.sku_id is not None:
             sid = int(it.sku_id)
             qty_by_sku[sid] = qty_by_sku.get(sid, 0) + q
+            sku_pid_map[sid] = pid
+        else:
+            legacy_qty_by_pid[pid] = legacy_qty_by_pid.get(pid, 0) + q
 
+    ev_slug = event_type.lower()
     for sid in sorted(qty_by_sku.keys()):
         q = qty_by_sku[sid]
-        sku_upd = await db.execute(
+        sku_res = await db.execute(
             update(ProductSku)
             .where(and_(ProductSku.sku_id == sid, ProductSku.reserved >= q))
             .values(
                 reserved=ProductSku.reserved - q,
                 available=ProductSku.available + q,
             )
+            .returning(ProductSku.available, ProductSku.reserved, ProductSku.sold)
         )
-        if sku_upd.rowcount != 1:
+        sku_after = sku_res.first()
+        if sku_after is None:
             raise RuntimeError(f"SKU inventory release invariant violated for sku {sid}")
+        pid = sku_pid_map[sid]
+        db.add(
+            InventoryLedger(
+                product_id=pid,
+                sku_id=sid,
+                order_id=order_id,
+                event_type=event_type,
+                delta_available=q,
+                delta_reserved=-q,
+                delta_sold=0,
+                after_available=int(sku_after[0]),
+                after_reserved=int(sku_after[1]),
+                after_sold=int(sku_after[2]),
+                actor_type=actor_type,
+                actor_id=actor_id,
+                idempotency_ref=f"order:{order_id}:{ev_slug}:p:{pid}:s:{sid}",
+                note=(note or f"订单释放预占库存 ({event_type})")[:255],
+            )
+        )
 
     for pid in sorted(qty_by_pid.keys()):
         q = qty_by_pid[pid]
-        upd = await db.execute(
+        inv_res = await db.execute(
             update(Inventory)
             .where(and_(Inventory.product_id == pid, Inventory.reserved >= q))
             .values(
                 reserved=Inventory.reserved - q,
                 available=Inventory.available + q,
             )
+            .returning(Inventory.available, Inventory.reserved, Inventory.sold)
         )
-        if upd.rowcount != 1:
+        inv_after = inv_res.first()
+        if inv_after is None:
             raise RuntimeError(f"Inventory release invariant violated for product {pid}")
+        leg_q = legacy_qty_by_pid.get(pid, 0)
+        if leg_q > 0:
+            db.add(
+                InventoryLedger(
+                    product_id=pid,
+                    sku_id=None,
+                    order_id=order_id,
+                    event_type=event_type,
+                    delta_available=leg_q,
+                    delta_reserved=-leg_q,
+                    delta_sold=0,
+                    after_available=int(inv_after[0]),
+                    after_reserved=int(inv_after[1]),
+                    after_sold=int(inv_after[2]),
+                    actor_type=actor_type,
+                    actor_id=actor_id,
+                    idempotency_ref=f"order:{order_id}:{ev_slug}:p:{pid}:s:0",
+                    note=(note or f"订单释放预占库存 ({event_type})")[:255],
+                )
+            )
 
 
-async def _commit_order_inventory_sold(db: AsyncSession, order_id: int) -> None:
+async def _commit_order_inventory_sold(
+    db: AsyncSession,
+    order_id: int,
+    *,
+    actor_type: str = "customer",
+    actor_id: int | None = None,
+    note: str = "",
+) -> None:
     items = list(
         (
             await db.execute(
@@ -1410,39 +1581,196 @@ async def _commit_order_inventory_sold(db: AsyncSession, order_id: int) -> None:
         .all()
     )
     qty_by_sku: dict[int, int] = {}
+    sku_pid_map: dict[int, int] = {}
     qty_by_pid: dict[int, int] = {}
+    legacy_qty_by_pid: dict[int, int] = {}
     for it in items:
         q = int(it.quantity)
-        qty_by_pid[int(it.product_id)] = qty_by_pid.get(int(it.product_id), 0) + q
+        pid = int(it.product_id)
+        qty_by_pid[pid] = qty_by_pid.get(pid, 0) + q
         if it.sku_id is not None:
             sid = int(it.sku_id)
             qty_by_sku[sid] = qty_by_sku.get(sid, 0) + q
+            sku_pid_map[sid] = pid
+        else:
+            legacy_qty_by_pid[pid] = legacy_qty_by_pid.get(pid, 0) + q
 
     for sid in sorted(qty_by_sku.keys()):
         q = qty_by_sku[sid]
-        sku_upd = await db.execute(
+        sku_res = await db.execute(
             update(ProductSku)
             .where(and_(ProductSku.sku_id == sid, ProductSku.reserved >= q))
             .values(
                 reserved=ProductSku.reserved - q,
                 sold=ProductSku.sold + q,
             )
+            .returning(ProductSku.available, ProductSku.reserved, ProductSku.sold)
         )
-        if sku_upd.rowcount != 1:
+        sku_after = sku_res.first()
+        if sku_after is None:
             raise RuntimeError(f"SKU inventory sold invariant violated for sku {sid}")
+        pid = sku_pid_map[sid]
+        db.add(
+            InventoryLedger(
+                product_id=pid,
+                sku_id=sid,
+                order_id=order_id,
+                event_type="COMMIT_SOLD",
+                delta_available=0,
+                delta_reserved=-q,
+                delta_sold=q,
+                after_available=int(sku_after[0]),
+                after_reserved=int(sku_after[1]),
+                after_sold=int(sku_after[2]),
+                actor_type=actor_type,
+                actor_id=actor_id,
+                idempotency_ref=f"order:{order_id}:commit_sold:p:{pid}:s:{sid}",
+                note=(note or "支付成功扣减预占并转成交")[:255],
+            )
+        )
 
     for pid in sorted(qty_by_pid.keys()):
         q = qty_by_pid[pid]
-        upd = await db.execute(
+        inv_res = await db.execute(
             update(Inventory)
             .where(and_(Inventory.product_id == pid, Inventory.reserved >= q))
             .values(
                 reserved=Inventory.reserved - q,
                 sold=Inventory.sold + q,
             )
+            .returning(Inventory.available, Inventory.reserved, Inventory.sold)
         )
-        if upd.rowcount != 1:
+        inv_after = inv_res.first()
+        if inv_after is None:
             raise RuntimeError(f"Inventory sold invariant violated for product {pid}")
+        leg_q = legacy_qty_by_pid.get(pid, 0)
+        if leg_q > 0:
+            db.add(
+                InventoryLedger(
+                    product_id=pid,
+                    sku_id=None,
+                    order_id=order_id,
+                    event_type="COMMIT_SOLD",
+                    delta_available=0,
+                    delta_reserved=-leg_q,
+                    delta_sold=leg_q,
+                    after_available=int(inv_after[0]),
+                    after_reserved=int(inv_after[1]),
+                    after_sold=int(inv_after[2]),
+                    actor_type=actor_type,
+                    actor_id=actor_id,
+                    idempotency_ref=f"order:{order_id}:commit_sold:p:{pid}:s:0",
+                    note=(note or "支付成功扣减预占并转成交")[:255],
+                )
+            )
+
+
+async def _restock_order_inventory_from_sold(
+    db: AsyncSession,
+    *,
+    order_id: int,
+    refund_id: int,
+    actor_type: str,
+    actor_id: int | None = None,
+    note: str = "",
+) -> None:
+    """Atomically return sold stock to available on approved full refund (ProductSku ASC -> Inventory ASC)."""
+    items = list(
+        (
+            await db.execute(
+                select(OrderItem)
+                .where(OrderItem.order_id == order_id)
+                .order_by(OrderItem.product_id.asc(), OrderItem.order_item_id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    qty_by_sku: dict[int, int] = {}
+    sku_pid_map: dict[int, int] = {}
+    qty_by_pid: dict[int, int] = {}
+    legacy_qty_by_pid: dict[int, int] = {}
+    for it in items:
+        q = int(it.quantity)
+        pid = int(it.product_id)
+        qty_by_pid[pid] = qty_by_pid.get(pid, 0) + q
+        if it.sku_id is not None:
+            sid = int(it.sku_id)
+            qty_by_sku[sid] = qty_by_sku.get(sid, 0) + q
+            sku_pid_map[sid] = pid
+        else:
+            legacy_qty_by_pid[pid] = legacy_qty_by_pid.get(pid, 0) + q
+
+    for sid in sorted(qty_by_sku.keys()):
+        q = qty_by_sku[sid]
+        sku_res = await db.execute(
+            update(ProductSku)
+            .where(and_(ProductSku.sku_id == sid, ProductSku.sold >= q))
+            .values(
+                sold=ProductSku.sold - q,
+                available=ProductSku.available + q,
+            )
+            .returning(ProductSku.available, ProductSku.reserved, ProductSku.sold)
+        )
+        sku_after = sku_res.first()
+        if sku_after is None:
+            raise RuntimeError(f"SKU refund restock invariant violated for sku {sid}")
+        pid = sku_pid_map[sid]
+        db.add(
+            InventoryLedger(
+                product_id=pid,
+                sku_id=sid,
+                order_id=order_id,
+                refund_id=refund_id,
+                event_type="REFUND_RESTOCK",
+                delta_available=q,
+                delta_reserved=0,
+                delta_sold=-q,
+                after_available=int(sku_after[0]),
+                after_reserved=int(sku_after[1]),
+                after_sold=int(sku_after[2]),
+                actor_type=actor_type,
+                actor_id=actor_id,
+                idempotency_ref=f"refund:{refund_id}:restock:p:{pid}:s:{sid}",
+                note=(note or f"全额退款退回库存 refund#{refund_id}")[:255],
+            )
+        )
+
+    for pid in sorted(qty_by_pid.keys()):
+        q = qty_by_pid[pid]
+        inv_res = await db.execute(
+            update(Inventory)
+            .where(and_(Inventory.product_id == pid, Inventory.sold >= q))
+            .values(
+                sold=Inventory.sold - q,
+                available=Inventory.available + q,
+            )
+            .returning(Inventory.available, Inventory.reserved, Inventory.sold)
+        )
+        inv_after = inv_res.first()
+        if inv_after is None:
+            raise RuntimeError(f"Inventory refund restock invariant violated for product {pid}")
+        leg_q = legacy_qty_by_pid.get(pid, 0)
+        if leg_q > 0:
+            db.add(
+                InventoryLedger(
+                    product_id=pid,
+                    sku_id=None,
+                    order_id=order_id,
+                    refund_id=refund_id,
+                    event_type="REFUND_RESTOCK",
+                    delta_available=leg_q,
+                    delta_reserved=0,
+                    delta_sold=-leg_q,
+                    after_available=int(inv_after[0]),
+                    after_reserved=int(inv_after[1]),
+                    after_sold=int(inv_after[2]),
+                    actor_type=actor_type,
+                    actor_id=actor_id,
+                    idempotency_ref=f"refund:{refund_id}:restock:p:{pid}:s:0",
+                    note=(note or f"全额退款退回库存 refund#{refund_id}")[:255],
+                )
+            )
 
 
 async def mock_pay_order(
@@ -1578,8 +1906,23 @@ async def mock_pay_order(
                 .values(status="CLOSED_TIMEOUT", closing_at=now, closed_reason="支付时已超过有效期")
             )
             if close_claim.rowcount == 1:
-                await _release_order_inventory(db, order.order_id)
+                await _release_order_inventory(
+                    db,
+                    order.order_id,
+                    event_type="RELEASE_TIMEOUT",
+                    actor_type="system",
+                    note="支付时已超过有效期",
+                )
                 await _close_pending_payments(db, order.order_id, "订单支付时已超时关闭")
+                record_order_status_event(
+                    db,
+                    order_id=order.order_id,
+                    from_status="PENDING",
+                    to_status="CLOSED_TIMEOUT",
+                    event_type="ORDER_CLOSED_TIMEOUT",
+                    actor_type="system",
+                    reason="支付时已超过有效期",
+                )
             db.add(
                 PaymentEvent(
                     provider=PROVIDER_MOCK,
@@ -1612,7 +1955,67 @@ async def mock_pay_order(
 
         attempt_no = await _next_payment_attempt_no(db, order.order_id)
 
-        # 4. Simulated failure on a valid PENDING order leaves order PENDING & inventory reserved
+        # 4. Non-PENDING guard: never record a normal FAILED attempt on paid/shipped/closed/refunded orders
+        if order.status != "PENDING":
+            if order.status in ("PAID", "SHIPPED", "COMPLETED", "REFUNDING", "REFUNDED"):
+                flag = "DUPLICATE_SUCCESS" if simulated_outcome == "succeeded" else "PAYMENT_AFTER_PAID"
+                msg = (
+                    "订单已支付（拦截重复成功事件），已记录异常事件，未重复扣减或成交库存。"
+                    if simulated_outcome == "succeeded"
+                    else f"订单当前状态为 {order.status}，迟到的模拟支付失败事件已记录异常事件。"
+                )
+            elif order.status == "CANCELLED":
+                flag = "LATE_PAYMENT_AFTER_CANCEL"
+                msg = "订单已取消，迟到的模拟支付通知已记录异常事件，不会重新打开订单。"
+            else:
+                flag = "LATE_PAYMENT_AFTER_CLOSE"
+                msg = "订单已超时关闭，迟到的模拟支付通知已记录异常事件，不会重新打开订单。"
+
+            db.add(
+                Payment(
+                    payment_no=payment_no,
+                    order_id=order.order_id,
+                    customer_id=customer_id,
+                    provider=PROVIDER_MOCK,
+                    amount=pay_amount,
+                    status="CLOSED",
+                    attempt_no=attempt_no,
+                    retry_count=max(0, attempt_no - 1),
+                    needs_manual_review=True,
+                    simulated_outcome=simulated_outcome,
+                    last_error=flag,
+                )
+            )
+            db.add(
+                PaymentEvent(
+                    provider=PROVIDER_MOCK,
+                    event_id=ev_id,
+                    payment_no=payment_no,
+                    order_id=order.order_id,
+                    event_type="PAYMENT_ANOMALY",
+                    amount=pay_amount,
+                    currency="CNY",
+                    payload_json=json.dumps(
+                        {"order_status": order.status, "simulated_outcome": simulated_outcome}
+                    ),
+                    anomaly_flag=flag,
+                )
+            )
+            raced = await _commit_or_dedupe(order.order_id, amount_cents)
+            if raced is not None:
+                return raced
+            out_order = await _serialize_order(db, order)
+            return MockPayResultOut(
+                order=out_order,
+                payment_no=payment_no,
+                event_id=ev_id,
+                duplicate_payment_blocked=True,
+                anomaly_flag=flag,
+                message=msg,
+                trace_id=trace_id_var.get(),
+            )
+
+        # 5. Simulated failure on a valid PENDING order leaves order PENDING & inventory reserved
         if simulated_outcome == "failed":
             db.add(
                 Payment(
@@ -1659,7 +2062,13 @@ async def mock_pay_order(
             .values(status="PAID", paid_at=now)
         )
         if claim.rowcount == 1:
-            await _commit_order_inventory_sold(db, order.order_id)
+            await _commit_order_inventory_sold(
+                db,
+                order.order_id,
+                actor_type="customer",
+                actor_id=customer_id,
+                note=f"模拟支付成交 {payment_no}",
+            )
             db.add(
                 Payment(
                     payment_no=payment_no,
@@ -1685,6 +2094,17 @@ async def mock_pay_order(
                     payload_json=json.dumps({"simulated_outcome": "succeeded"}),
                 )
             )
+            record_order_status_event(
+                db,
+                order_id=order.order_id,
+                from_status="PENDING",
+                to_status="PAID",
+                event_type="ORDER_PAID",
+                actor_type="customer",
+                actor_id=customer_id,
+                reason="模拟支付成功",
+                metadata={"payment_no": payment_no, "event_id": ev_id, "amount_cents": pay_amount},
+            )
             raced = await _commit_or_dedupe(order.order_id, amount_cents)
             if raced is not None:
                 return raced
@@ -1698,9 +2118,9 @@ async def mock_pay_order(
                 trace_id=trace_id_var.get(),
             )
 
-        # Lost race or order already terminal (PAID / CANCELLED / CLOSED_TIMEOUT): record anomaly, NO mutation!
+        # Lost race or order already past PENDING: record anomaly, NO mutation!
         await db.refresh(order, attribute_names=["status", "paid_at", "closing_at", "closed_reason", "updated_at"])
-        if order.status == "PAID":
+        if order.status in ("PAID", "SHIPPED", "COMPLETED", "REFUNDING", "REFUNDED"):
             flag = "DUPLICATE_SUCCESS"
             msg = "订单已支付（拦截重复成功事件），已记录异常事件，未重复扣减或成交库存。"
         elif order.status == "CANCELLED":
@@ -1774,8 +2194,25 @@ async def cancel_customer_order(
             .values(status="CANCELLED", closing_at=now, closed_reason=reason[:120])
         )
         if claim.rowcount == 1:
-            await _release_order_inventory(db, order.order_id)
+            await _release_order_inventory(
+                db,
+                order.order_id,
+                event_type="RELEASE_CANCEL",
+                actor_type="customer",
+                actor_id=customer_id,
+                note=reason,
+            )
             await _close_pending_payments(db, order.order_id, reason)
+            record_order_status_event(
+                db,
+                order_id=order.order_id,
+                from_status="PENDING",
+                to_status="CANCELLED",
+                event_type="ORDER_CANCELLED",
+                actor_type="customer",
+                actor_id=customer_id,
+                reason=reason,
+            )
             await db.commit()
             await db.refresh(order, attribute_names=["status", "closing_at", "closed_reason", "updated_at"])
             return await _serialize_order(db, order)
@@ -1798,7 +2235,13 @@ async def close_expired_orders(
     batch_size: int | None = None,
     max_batches: int = 10,
 ) -> TimeoutSweepOut:
-    """Close expired PENDING orders using keyset cursor pagination, failure backoff, and per-order txns."""
+    """Close expired PENDING orders.
+
+    - PostgreSQL: uses FOR UPDATE SKIP LOCKED batch claiming, global ASC pre-locking
+      (ProductSku -> Inventory), and per-order SAVEPOINTs for poison-row isolation.
+    - SQLite: uses keyset cursor pagination with mixed-precision strftime normalization
+      and per-order transactions.
+    """
     now = now_override or _utc_now_naive()
     eff_batch_size = max(1, int(batch_size or get_settings().order_timeout_sweep_batch_size))
     closed_ids: list[int] = []
@@ -1814,14 +2257,127 @@ async def close_expired_orders(
             skip_ids.add(oid)
 
     is_sqlite = db.get_bind().dialect.name == "sqlite"
-    norm_exp_expr = (
-        func.coalesce(
-            func.strftime("%Y-%m-%d %H:%M:%f", Order.expires_at),
-            cast(Order.expires_at, String),
-            type_=String(),
+
+    def _record_sweep_failure(oid: int, exc: Exception) -> None:
+        skip_ids.add(oid)
+        prev_cnt, _ = _SWEEP_FAIL_BACKOFF.get((bind_key, oid), (0, 0.0))
+        new_cnt = prev_cnt + 1
+        delay = min(
+            _SWEEP_BACKOFF_MAX_SECONDS,
+            _SWEEP_BACKOFF_BASE_SECONDS * (2 ** min(new_cnt - 1, 6)),
         )
-        if is_sqlite
-        else Order.expires_at
+        _SWEEP_FAIL_BACKOFF[(bind_key, oid)] = (new_cnt, time.monotonic() + delay)
+        _logger.warning(
+            "timeout_close_order_failed",
+            order_id=oid,
+            fail_count=new_cnt,
+            backoff_seconds=delay,
+            error=str(exc),
+        )
+
+    if not is_sqlite:
+        for _ in range(max(1, max_batches)):
+            stmt = (
+                select(Order.order_id, Order.expires_at)
+                .where(
+                    and_(
+                        Order.status == "PENDING",
+                        Order.expires_at.is_not(None),
+                        Order.expires_at <= now,
+                    )
+                )
+                .order_by(Order.expires_at.asc(), Order.order_id.asc())
+                .limit(eff_batch_size)
+                .with_for_update(skip_locked=True)
+            )
+            if skip_ids:
+                stmt = stmt.where(Order.order_id.not_in(skip_ids))
+
+            batch_rows = list((await db.execute(stmt)).all())
+            if not batch_rows:
+                await db.rollback()
+                break
+
+            batch_oids = [int(raw_oid) for raw_oid, _raw_exp in batch_rows]
+
+            # Global deadlock-free pre-lock across all items in this claimed batch:
+            # ProductSku (sku_id ASC) -> Inventory (product_id ASC) BEFORE per-order savepoints.
+            item_refs = (
+                await db.execute(
+                    select(OrderItem.product_id, OrderItem.sku_id).where(OrderItem.order_id.in_(batch_oids))
+                )
+            ).all()
+            all_sids = sorted({int(sid) for _pid, sid in item_refs if sid is not None})
+            all_pids = sorted({int(pid) for pid, _sid in item_refs})
+            if all_sids:
+                await db.execute(
+                    select(ProductSku.sku_id)
+                    .where(ProductSku.sku_id.in_(all_sids))
+                    .order_by(ProductSku.sku_id.asc())
+                    .with_for_update(key_share=True)
+                )
+            if all_pids:
+                await db.execute(
+                    select(Inventory.product_id)
+                    .where(Inventory.product_id.in_(all_pids))
+                    .order_by(Inventory.product_id.asc())
+                    .with_for_update(key_share=True)
+                )
+
+            batch_closed: list[int] = []
+            for oid in batch_oids:
+                try:
+                    async with db.begin_nested():
+                        claim = await db.execute(
+                            update(Order)
+                            .where(and_(Order.order_id == oid, Order.status == "PENDING"))
+                            .values(
+                                status="CLOSED_TIMEOUT",
+                                closing_at=now,
+                                closed_reason="超时未支付自动关闭",
+                            )
+                        )
+                        if claim.rowcount == 1:
+                            await _release_order_inventory(
+                                db,
+                                oid,
+                                event_type="RELEASE_TIMEOUT",
+                                actor_type="system",
+                                note="超时未支付自动关闭",
+                            )
+                            await _close_pending_payments(db, oid, "超时未支付自动关闭")
+                            record_order_status_event(
+                                db,
+                                order_id=oid,
+                                from_status="PENDING",
+                                to_status="CLOSED_TIMEOUT",
+                                event_type="ORDER_CLOSED_TIMEOUT",
+                                actor_type="system",
+                                reason="超时未支付自动关闭",
+                            )
+                            batch_closed.append(oid)
+                except Exception as exc:
+                    _record_sweep_failure(oid, exc)
+
+            await db.commit()
+            for oid in batch_closed:
+                closed_ids.append(oid)
+                _SWEEP_FAIL_BACKOFF.pop((bind_key, oid), None)
+
+            if len(batch_rows) < eff_batch_size:
+                break
+
+        return TimeoutSweepOut(
+            closed_count=len(closed_ids),
+            closed_order_ids=closed_ids,
+            trace_id=trace_id_var.get(),
+        )
+
+    # SQLite path: single-process write lock + mixed-precision strftime normalization + keyset pagination
+    norm_exp_expr = func.coalesce(
+        func.strftime("%Y-%m-%d %H:%M:%f", Order.expires_at),
+        cast(Order.expires_at, String),
+        type_=String(),
     )
     now_ms = now.strftime("%Y-%m-%d %H:%M:%S.") + f"{now.microsecond // 1000:03d}"
     cursor_exp: object = None
@@ -1829,34 +2385,20 @@ async def close_expired_orders(
 
     async with _maybe_sqlite_write_lock(db):
         for _ in range(max(1, max_batches)):
-            if is_sqlite:
-                stmt = (
-                    select(Order.order_id, Order.expires_at, norm_exp_expr)
-                    .where(
-                        and_(
-                            Order.status == "PENDING",
-                            Order.expires_at.is_not(None),
-                            norm_exp_expr <= literal(now_ms, type_=String()),
-                        )
+            stmt = (
+                select(Order.order_id, Order.expires_at, norm_exp_expr)
+                .where(
+                    and_(
+                        Order.status == "PENDING",
+                        Order.expires_at.is_not(None),
+                        norm_exp_expr <= literal(now_ms, type_=String()),
                     )
-                    .order_by(norm_exp_expr.asc(), Order.order_id.asc())
-                    .limit(eff_batch_size)
                 )
-            else:
-                stmt = (
-                    select(Order.order_id, Order.expires_at, Order.expires_at)
-                    .where(
-                        and_(
-                            Order.status == "PENDING",
-                            Order.expires_at.is_not(None),
-                            Order.expires_at <= now,
-                        )
-                    )
-                    .order_by(Order.expires_at.asc(), Order.order_id.asc())
-                    .limit(eff_batch_size)
-                )
+                .order_by(norm_exp_expr.asc(), Order.order_id.asc())
+                .limit(eff_batch_size)
+            )
             if cursor_exp is not None and cursor_oid is not None:
-                c_expr = literal(str(cursor_exp), type_=String()) if is_sqlite else cursor_exp
+                c_expr = literal(str(cursor_exp), type_=String())
                 stmt = stmt.where(
                     or_(
                         norm_exp_expr > c_expr,
@@ -1890,8 +2432,23 @@ async def close_expired_orders(
                         )
                     )
                     if claim.rowcount == 1:
-                        await _release_order_inventory(db, oid)
+                        await _release_order_inventory(
+                            db,
+                            oid,
+                            event_type="RELEASE_TIMEOUT",
+                            actor_type="system",
+                            note="超时未支付自动关闭",
+                        )
                         await _close_pending_payments(db, oid, "超时未支付自动关闭")
+                        record_order_status_event(
+                            db,
+                            order_id=oid,
+                            from_status="PENDING",
+                            to_status="CLOSED_TIMEOUT",
+                            event_type="ORDER_CLOSED_TIMEOUT",
+                            actor_type="system",
+                            reason="超时未支付自动关闭",
+                        )
                         await db.commit()
                         closed_ids.append(oid)
                         _SWEEP_FAIL_BACKOFF.pop((bind_key, oid), None)
@@ -1900,21 +2457,7 @@ async def close_expired_orders(
                         _SWEEP_FAIL_BACKOFF.pop((bind_key, oid), None)
                 except Exception as exc:
                     await db.rollback()
-                    skip_ids.add(oid)
-                    prev_cnt, _ = _SWEEP_FAIL_BACKOFF.get((bind_key, oid), (0, 0.0))
-                    new_cnt = prev_cnt + 1
-                    delay = min(
-                        _SWEEP_BACKOFF_MAX_SECONDS,
-                        _SWEEP_BACKOFF_BASE_SECONDS * (2 ** min(new_cnt - 1, 6)),
-                    )
-                    _SWEEP_FAIL_BACKOFF[(bind_key, oid)] = (new_cnt, time.monotonic() + delay)
-                    _logger.warning(
-                        "timeout_close_order_failed",
-                        order_id=oid,
-                        fail_count=new_cnt,
-                        backoff_seconds=delay,
-                        error=str(exc),
-                    )
+                    _record_sweep_failure(oid, exc)
 
             if len(batch_rows) < eff_batch_size:
                 break
@@ -1932,10 +2475,24 @@ _RECONCILE_SNAPSHOT_SQL = text(
         SELECT
             oi."ProductID" AS product_id,
             COALESCE(SUM(CASE WHEN o."Status" = 'PENDING' THEN oi."Quantity" ELSE 0 END), 0) AS expected_reserved,
-            COALESCE(SUM(CASE WHEN o."Status" = 'PAID' THEN oi."Quantity" ELSE 0 END), 0) AS expected_sold
+            COALESCE(
+                SUM(
+                    CASE
+                        WHEN o."Status" IN ('PAID', 'SHIPPED', 'COMPLETED', 'REFUNDING') THEN oi."Quantity"
+                        WHEN o."Status" = 'REFUNDED' AND NOT EXISTS (
+                            SELECT 1 FROM refunds r
+                            WHERE r.order_id = o."OrderID"
+                              AND r.status = 'SUCCEEDED'
+                              AND r.restock_inventory = TRUE
+                        ) THEN oi."Quantity"
+                        ELSE 0
+                    END
+                ),
+                0
+            ) AS expected_sold
         FROM orderitem oi
         JOIN orders o ON o."OrderID" = oi."OrderID"
-        WHERE o."Status" IN ('PENDING', 'PAID')
+        WHERE o."Status" IN ('PENDING', 'PAID', 'SHIPPED', 'COMPLETED', 'REFUNDING', 'REFUNDED')
         GROUP BY oi."ProductID"
     ),
     all_pids AS (
@@ -1953,8 +2510,8 @@ _RECONCILE_SNAPSHOT_SQL = text(
         COALESCE(oa.expected_reserved, 0) AS expected_reserved,
         COALESCE(oa.expected_sold, 0) AS expected_sold,
         (SELECT COUNT("OrderID") FROM orders WHERE "Status" = 'PENDING') AS pending_cnt,
-        (SELECT COUNT("OrderID") FROM orders WHERE "Status" = 'PAID') AS paid_cnt,
-        (SELECT COUNT("OrderID") FROM orders WHERE "Status" IN ('CANCELLED', 'CLOSED_TIMEOUT')) AS closed_cnt
+        (SELECT COUNT("OrderID") FROM orders WHERE "Status" IN ('PAID', 'SHIPPED', 'COMPLETED', 'REFUNDING')) AS paid_cnt,
+        (SELECT COUNT("OrderID") FROM orders WHERE "Status" IN ('CANCELLED', 'CLOSED_TIMEOUT', 'REFUNDED')) AS closed_cnt
     FROM all_pids a
     LEFT JOIN inventory i ON i.product_id = a.product_id
     LEFT JOIN order_agg oa ON oa.product_id = a.product_id
@@ -1970,10 +2527,25 @@ _RECONCILE_SKU_SQL = text(
         SELECT
             oi.sku_id AS sku_id,
             COALESCE(SUM(CASE WHEN o."Status" = 'PENDING' THEN oi."Quantity" ELSE 0 END), 0) AS expected_reserved,
-            COALESCE(SUM(CASE WHEN o."Status" = 'PAID' THEN oi."Quantity" ELSE 0 END), 0) AS expected_sold
+            COALESCE(
+                SUM(
+                    CASE
+                        WHEN o."Status" IN ('PAID', 'SHIPPED', 'COMPLETED', 'REFUNDING') THEN oi."Quantity"
+                        WHEN o."Status" = 'REFUNDED' AND NOT EXISTS (
+                            SELECT 1 FROM refunds r
+                            WHERE r.order_id = o."OrderID"
+                              AND r.status = 'SUCCEEDED'
+                              AND r.restock_inventory = TRUE
+                        ) THEN oi."Quantity"
+                        ELSE 0
+                    END
+                ),
+                0
+            ) AS expected_sold
         FROM orderitem oi
         JOIN orders o ON o."OrderID" = oi."OrderID"
-        WHERE o."Status" IN ('PENDING', 'PAID') AND oi.sku_id IS NOT NULL
+        WHERE o."Status" IN ('PENDING', 'PAID', 'SHIPPED', 'COMPLETED', 'REFUNDING', 'REFUNDED')
+          AND oi.sku_id IS NOT NULL
         GROUP BY oi.sku_id
     )
     SELECT
@@ -2012,8 +2584,12 @@ async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
             ).all()
             status_counts = {str(st): int(cnt) for st, cnt in status_rows}
             pending_cnt = status_counts.get("PENDING", 0)
-            paid_cnt = status_counts.get("PAID", 0)
-            closed_cnt = status_counts.get("CANCELLED", 0) + status_counts.get("CLOSED_TIMEOUT", 0)
+            paid_cnt = sum(
+                status_counts.get(st, 0) for st in ("PAID", "SHIPPED", "COMPLETED", "REFUNDING")
+            )
+            closed_cnt = sum(
+                status_counts.get(st, 0) for st in ("CANCELLED", "CLOSED_TIMEOUT", "REFUNDED")
+            )
 
         anomaly_rows = list(
             (
@@ -2145,3 +2721,835 @@ async def build_reconcile_report(db: AsyncSession) -> ReconcileReportOut:
         ],
         trace_id=trace_id_var.get(),
     )
+
+
+# ---------------------------------------------------------------------------
+# P1.3 Order State Machine, Refunds & Inventory Ledger Services
+# ---------------------------------------------------------------------------
+
+
+def _serialize_order_status_event(ev: OrderStatusEvent) -> OrderStatusEventOut:
+    return OrderStatusEventOut(
+        event_id=int(ev.event_id),
+        order_id=int(ev.order_id),
+        from_status=ev.from_status,
+        to_status=ev.to_status,
+        event_type=ev.event_type,
+        actor_type=ev.actor_type,
+        actor_id=int(ev.actor_id) if ev.actor_id is not None else None,
+        reason=ev.reason or "",
+        metadata_json=dict(ev.metadata_json) if ev.metadata_json is not None else None,
+        trace_id=ev.trace_id,
+        created_at=_iso_utc(ev.created_at) or "",
+    )
+
+
+def _serialize_refund(r: Refund) -> RefundOut:
+    return RefundOut(
+        refund_id=int(r.refund_id),
+        refund_no=r.refund_no,
+        order_id=int(r.order_id),
+        payment_id=int(r.payment_id) if r.payment_id is not None else None,
+        customer_id=int(r.customer_id),
+        idempotency_key=r.idempotency_key,
+        amount=cents_to_yuan_str(int(r.amount_cents)),
+        amount_cents=int(r.amount_cents),
+        currency=r.currency,
+        status=r.status,
+        refund_type=r.refund_type,
+        restock_inventory=bool(r.restock_inventory),
+        order_status_before_refund=r.order_status_before_refund,
+        reason=r.reason or "",
+        reviewer_type=r.reviewer_type,
+        reviewer_id=int(r.reviewer_id) if r.reviewer_id is not None else None,
+        review_note=r.review_note,
+        processed_at=_iso_utc(r.processed_at),
+        created_at=_iso_utc(r.created_at) or "",
+        updated_at=_iso_utc(r.updated_at) or "",
+    )
+
+
+def _serialize_inventory_ledger(row: InventoryLedger) -> InventoryLedgerOut:
+    return InventoryLedgerOut(
+        ledger_id=int(row.ledger_id),
+        product_id=int(row.product_id),
+        sku_id=int(row.sku_id) if row.sku_id is not None else None,
+        order_id=int(row.order_id) if row.order_id is not None else None,
+        refund_id=int(row.refund_id) if row.refund_id is not None else None,
+        event_type=row.event_type,
+        delta_available=int(row.delta_available),
+        delta_reserved=int(row.delta_reserved),
+        delta_sold=int(row.delta_sold),
+        after_available=int(row.after_available) if row.after_available is not None else None,
+        after_reserved=int(row.after_reserved) if row.after_reserved is not None else None,
+        after_sold=int(row.after_sold) if row.after_sold is not None else None,
+        actor_type=row.actor_type,
+        actor_id=int(row.actor_id) if row.actor_id is not None else None,
+        idempotency_ref=row.idempotency_ref,
+        note=row.note or "",
+        created_at=_iso_utc(row.created_at) or "",
+    )
+
+
+async def _resolve_order_by_ref(db: AsyncSession, order_ref: int | str) -> Order:
+    parsed_id = _parse_positive_int32(order_ref)
+    if parsed_id is not None:
+        order = await db.get(Order, parsed_id, options=[raiseload(Order.items)])
+    else:
+        order = (
+            await db.execute(
+                select(Order)
+                .where(Order.order_no == str(order_ref).strip())
+                .options(raiseload(Order.items))
+            )
+        ).scalar_one_or_none()
+    if order is None:
+        raise NotFoundError("订单不存在")
+    return order
+
+
+def _ensure_order_read_access(order: Order, *, actor_role: str, actor_id: int) -> None:
+    if actor_role == "admin":
+        return
+    if actor_role == "customer" and int(order.customer_id) == actor_id:
+        return
+    if actor_role == "merchant" and int(order.merchant_id) == actor_id:
+        return
+    raise ForbiddenError("无权查看该订单")
+
+
+async def _ensure_active_merchant_for_order(db: AsyncSession, order: Order, merchant_id: int) -> None:
+    if int(order.merchant_id) != merchant_id:
+        raise ForbiddenError("无权操作其他商家的订单")
+    mp = await db.get(MerchantProfile, merchant_id)
+    if mp is not None and mp.status != "ACTIVE":
+        raise AppError(
+            code="MERCHANT_NOT_ACTIVE",
+            message=f"店铺当前状态为 {mp.status}，无法操作订单",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
+
+async def ship_merchant_order(
+    db: AsyncSession,
+    *,
+    merchant_id: int,
+    order_id: int,
+    req: OrderShipRequest,
+) -> OrderOut:
+    async with _maybe_sqlite_write_lock(db):
+        stmt = select(Order).where(Order.order_id == order_id).options(raiseload(Order.items))
+        if db.get_bind().dialect.name != "sqlite":
+            stmt = stmt.with_for_update(key_share=True)
+        order = (await db.execute(stmt)).scalar_one_or_none()
+        if order is None:
+            raise NotFoundError("订单不存在")
+        await _ensure_active_merchant_for_order(db, order, merchant_id)
+        assert_valid_transition(order.status, "SHIPPED")
+
+        claim = await db.execute(
+            update(Order)
+            .where(and_(Order.order_id == order_id, Order.status == "PAID"))
+            .values(status="SHIPPED")
+        )
+        if claim.rowcount != 1:
+            await db.rollback()
+            raise AppError(
+                code="INVALID_ORDER_STATE_TRANSITION",
+                message="订单状态已变化，无法发货",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        if req.logistics_company or req.tracking_number:
+            order_item_ids = [
+                int(oid)
+                for oid in (
+                    await db.execute(
+                        select(OrderItem.order_item_id)
+                        .where(OrderItem.order_id == order_id)
+                        .order_by(OrderItem.order_item_id.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            ]
+            if order_item_ids:
+                existing_logs = {
+                    int(row.order_item_id): row
+                    for row in (
+                        await db.execute(
+                            select(LogisticsInfo).where(
+                                LogisticsInfo.order_item_id.in_(order_item_ids)
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                }
+                for oi_id in order_item_ids:
+                    existing_log = existing_logs.get(oi_id)
+                    if existing_log is None:
+                        db.add(
+                            LogisticsInfo(
+                                order_item_id=oi_id,
+                                logistics_company=req.logistics_company,
+                                tracking_number=req.tracking_number,
+                                status="SHIPPED",
+                            )
+                        )
+                    else:
+                        existing_log.logistics_company = req.logistics_company
+                        existing_log.tracking_number = req.tracking_number
+                        existing_log.status = "SHIPPED"
+
+        meta: dict[str, object] = {}
+        if req.logistics_company:
+            meta["logistics_company"] = req.logistics_company
+        if req.tracking_number:
+            meta["tracking_number"] = req.tracking_number
+        record_order_status_event(
+            db,
+            order_id=order_id,
+            from_status="PAID",
+            to_status="SHIPPED",
+            event_type="ORDER_SHIPPED",
+            actor_type="merchant",
+            actor_id=merchant_id,
+            reason=req.note or "商家已发货",
+            metadata=meta or None,
+        )
+        await db.commit()
+        await db.refresh(order, attribute_names=["status", "updated_at"])
+        return await _serialize_order(db, order)
+
+
+async def confirm_customer_order_receipt(
+    db: AsyncSession,
+    *,
+    customer_id: int,
+    order_id: int,
+    req: OrderConfirmReceiptRequest,
+) -> OrderOut:
+    async with _maybe_sqlite_write_lock(db):
+        stmt = select(Order).where(Order.order_id == order_id).options(raiseload(Order.items))
+        if db.get_bind().dialect.name != "sqlite":
+            stmt = stmt.with_for_update(key_share=True)
+        order = (await db.execute(stmt)).scalar_one_or_none()
+        if order is None:
+            raise NotFoundError("订单不存在")
+        if int(order.customer_id) != customer_id:
+            raise ForbiddenError("无权操作其他账号的订单")
+        assert_valid_transition(order.status, "COMPLETED")
+
+        claim = await db.execute(
+            update(Order)
+            .where(and_(Order.order_id == order_id, Order.status == "SHIPPED"))
+            .values(status="COMPLETED")
+        )
+        if claim.rowcount != 1:
+            await db.rollback()
+            raise AppError(
+                code="INVALID_ORDER_STATE_TRANSITION",
+                message="订单状态已变化，无法确认收货",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        record_order_status_event(
+            db,
+            order_id=order_id,
+            from_status="SHIPPED",
+            to_status="COMPLETED",
+            event_type="ORDER_COMPLETED",
+            actor_type="customer",
+            actor_id=customer_id,
+            reason=req.note or "买家确认收货",
+        )
+        await db.commit()
+        await db.refresh(order, attribute_names=["status", "updated_at"])
+        return await _serialize_order(db, order)
+
+
+async def _assert_refund_idem_match(
+    db: AsyncSession,
+    *,
+    order_id: int,
+    existing_ref: Refund,
+    req: RefundCreateRequest,
+    cause_exc: BaseException | None = None,
+) -> None:
+    """Validate idempotent refund retry against the immutable REFUND_REQUESTED snapshot."""
+    req_evs = (
+        (
+            await db.execute(
+                select(OrderStatusEvent.metadata_json)
+                .where(
+                    and_(
+                        OrderStatusEvent.order_id == order_id,
+                        OrderStatusEvent.event_type == "REFUND_REQUESTED",
+                    )
+                )
+                .order_by(OrderStatusEvent.event_id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    meta: dict[str, object] | None = None
+    for candidate in req_evs:
+        if isinstance(candidate, dict) and int(candidate.get("refund_id") or 0) == int(existing_ref.refund_id):
+            meta = candidate
+            break
+
+    orig_effective_restock = (
+        bool(meta["restock_inventory"])
+        if meta is not None and "restock_inventory" in meta
+        else bool(existing_ref.restock_inventory)
+    )
+    orig_amt_is_none = (
+        meta.get("requested_amount_is_none")
+        if meta is not None and "requested_amount_is_none" in meta
+        else None
+    )
+
+    if req.amount_cents is not None:
+        amt_mismatch = int(req.amount_cents) != int(existing_ref.amount_cents)
+    elif orig_amt_is_none is not None:
+        amt_mismatch = not bool(orig_amt_is_none)
+    else:
+        amt_mismatch = existing_ref.refund_type == "PARTIAL"
+
+    restock_mismatch = (
+        req.restock_inventory is not None
+        and bool(req.restock_inventory) != orig_effective_restock
+    )
+    if amt_mismatch or restock_mismatch:
+        err = AppError(
+            code="REFUND_IDEMPOTENCY_CONFLICT",
+            message="同一退款幂等键已绑定不同退款金额或退货入库选项",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+        if cause_exc is not None:
+            raise err from cause_exc
+        raise err
+
+
+async def request_order_refund(
+    db: AsyncSession,
+    *,
+    customer_id: int,
+    order_id: int,
+    idem_key: str,
+    req: RefundCreateRequest,
+) -> RefundActionResultOut:
+    clean_key = (idem_key or "").strip()
+    if len(clean_key) < 8 or len(clean_key) > 128:
+        raise AppError(
+            code="INVALID_IDEMPOTENCY_KEY",
+            message="提交标识 Idempotency-Key 长度须在 8–128 字符之间",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    async with _maybe_sqlite_write_lock(db):
+        order_stmt = select(Order).where(Order.order_id == order_id).options(raiseload(Order.items))
+        if db.get_bind().dialect.name != "sqlite":
+            order_stmt = order_stmt.with_for_update(key_share=True)
+        order = (await db.execute(order_stmt)).scalar_one_or_none()
+        if order is None:
+            raise NotFoundError("订单不存在")
+        if int(order.customer_id) != customer_id:
+            raise ForbiddenError("无权为其他账号的订单申请退款")
+
+        # 1. Idempotency replay check BEFORE status checks (survives transitions to REFUNDING / REFUNDED!)
+        existing_ref = (
+            await db.execute(
+                select(Refund).where(
+                    and_(Refund.order_id == order_id, Refund.idempotency_key == clean_key)
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_ref is not None:
+            await _assert_refund_idem_match(
+                db, order_id=order_id, existing_ref=existing_ref, req=req
+            )
+            return RefundActionResultOut(
+                refund=_serialize_refund(existing_ref),
+                order=await _serialize_order(db, order),
+                idempotent_replay=True,
+                message="检测到重复退款申请（幂等恢复）：已返回原退款单。",
+                trace_id=trace_id_var.get(),
+            )
+
+        if order.status == "REFUNDING":
+            raise AppError(
+                code="REFUND_ALREADY_PENDING",
+                message="该订单已有待审核退款申请，请勿重复发起",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        assert_valid_transition(order.status, "REFUNDING")
+
+        already_succeeded = int(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(Refund.amount_cents), 0)).where(
+                        and_(Refund.order_id == order_id, Refund.status == "SUCCEEDED")
+                    )
+                )
+            ).scalar_one()
+        )
+        remaining = int(order.total_price) - already_succeeded
+        if remaining <= 0:
+            raise AppError(
+                code="REFUND_AMOUNT_EXCEEDS_REMAINING",
+                message="该订单可退金额已为 0",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        amount_cents = remaining if req.amount_cents is None else int(req.amount_cents)
+        if amount_cents <= 0 or amount_cents > remaining:
+            raise AppError(
+                code="REFUND_AMOUNT_EXCEEDS_REMAINING",
+                message=f"申请退款金额（¥{cents_to_yuan_str(amount_cents)}）超过剩余可退金额（¥{cents_to_yuan_str(remaining)}）",
+                status_code=status.HTTP_409_CONFLICT,
+                details={"requested_cents": amount_cents, "remaining_cents": remaining},
+            )
+
+        refund_type = "FULL" if (already_succeeded == 0 and amount_cents == int(order.total_price)) else "PARTIAL"
+        if refund_type == "PARTIAL" and req.restock_inventory is True:
+            raise AppError(
+                code="PARTIAL_REFUND_CANNOT_RESTOCK",
+                message="部分退款不支持整单退回库存（restock_inventory 仅全额退款可选）",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        restock_flag = (
+            (refund_type == "FULL" and order.status == "PAID")
+            if req.restock_inventory is None
+            else bool(req.restock_inventory)
+        )
+
+        pay_id = (
+            await db.execute(
+                select(Payment.payment_id)
+                .where(and_(Payment.order_id == order_id, Payment.status == "SUCCEEDED"))
+                .order_by(Payment.payment_id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+        now = _utc_now_naive()
+        prev_status = order.status
+        refund_no = f"REF{now.strftime('%Y%m%d%H%M%S')}{secrets.token_hex(4).upper()}"
+        refund = Refund(
+            refund_no=refund_no,
+            order_id=order_id,
+            payment_id=int(pay_id) if pay_id is not None else None,
+            customer_id=customer_id,
+            idempotency_key=clean_key,
+            amount_cents=amount_cents,
+            currency="CNY",
+            status="PENDING",
+            refund_type=refund_type,
+            restock_inventory=restock_flag,
+            order_status_before_refund=prev_status,
+            reason=req.reason,
+        )
+        db.add(refund)
+        try:
+            await db.flush()
+            order.status = "REFUNDING"
+            record_order_status_event(
+                db,
+                order_id=order_id,
+                from_status=prev_status,
+                to_status="REFUNDING",
+                event_type="REFUND_REQUESTED",
+                actor_type="customer",
+                actor_id=customer_id,
+                reason=req.reason,
+                metadata={
+                    "refund_id": int(refund.refund_id),
+                    "refund_no": refund_no,
+                    "refund_type": refund_type,
+                    "amount_cents": amount_cents,
+                    "requested_amount_is_none": req.amount_cents is None,
+                    "restock_inventory": restock_flag,
+                },
+            )
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            if _is_unique_violation_for(
+                exc,
+                tokens=("uq_refunds_order_idem_key", "idempotency_key"),
+            ):
+                raced_ref = (
+                    await db.execute(
+                        select(Refund).where(
+                            and_(Refund.order_id == order_id, Refund.idempotency_key == clean_key)
+                        )
+                    )
+                ).scalar_one_or_none()
+                if raced_ref is not None:
+                    await _assert_refund_idem_match(
+                        db,
+                        order_id=order_id,
+                        existing_ref=raced_ref,
+                        req=req,
+                        cause_exc=exc,
+                    )
+                    fresh_order = await db.get(Order, order_id, options=[raiseload(Order.items)])
+                    if fresh_order is not None:
+                        return RefundActionResultOut(
+                            refund=_serialize_refund(raced_ref),
+                            order=await _serialize_order(db, fresh_order),
+                            idempotent_replay=True,
+                            message="检测到重复退款申请（幂等恢复）：已返回原退款单。",
+                            trace_id=trace_id_var.get(),
+                        )
+            raise AppError(
+                code="REFUND_ALREADY_PENDING",
+                message="该订单已有待审核退款申请或存在并发冲突",
+                status_code=status.HTTP_409_CONFLICT,
+            ) from exc
+
+        await db.refresh(refund)
+        await db.refresh(order, attribute_names=["status", "updated_at"])
+        return RefundActionResultOut(
+            refund=_serialize_refund(refund),
+            order=await _serialize_order(db, order),
+            idempotent_replay=False,
+            message=f"退款申请已提交（退款单号 {refund.refund_no}），等待商家或管理员审核。",
+            trace_id=trace_id_var.get(),
+        )
+
+
+async def approve_order_refund(
+    db: AsyncSession,
+    *,
+    actor_role: str,
+    actor_id: int,
+    refund_id: int,
+    req: RefundReviewRequest,
+) -> RefundActionResultOut:
+    if actor_role not in ("merchant", "admin"):
+        raise ForbiddenError("仅商家或管理员可审核退款")
+
+    async with _maybe_sqlite_write_lock(db):
+        order_id_val = (
+            await db.execute(select(Refund.order_id).where(Refund.refund_id == refund_id))
+        ).scalar_one_or_none()
+        if order_id_val is None:
+            raise NotFoundError("退款单不存在")
+
+        # Strict lock DAG: Order -> Refund -> ProductSku (ASC) -> Inventory (ASC)
+        order_stmt = select(Order).where(Order.order_id == int(order_id_val)).options(raiseload(Order.items))
+        if db.get_bind().dialect.name != "sqlite":
+            order_stmt = order_stmt.with_for_update(key_share=True)
+        order = (await db.execute(order_stmt)).scalar_one_or_none()
+        if order is None:
+            raise NotFoundError("关联订单不存在")
+        if actor_role == "merchant":
+            await _ensure_active_merchant_for_order(db, order, actor_id)
+
+        ref_stmt = (
+            select(Refund)
+            .where(Refund.refund_id == refund_id)
+            .execution_options(populate_existing=True)
+        )
+        if db.get_bind().dialect.name != "sqlite":
+            ref_stmt = ref_stmt.with_for_update(key_share=True)
+        refund = (await db.execute(ref_stmt)).scalar_one_or_none()
+        if refund is None:
+            raise NotFoundError("退款单不存在")
+
+        if refund.status == "SUCCEEDED":
+            if (
+                req.restock_inventory is not None
+                and bool(req.restock_inventory) != bool(refund.restock_inventory)
+            ):
+                raise AppError(
+                    code="REFUND_IDEMPOTENCY_CONFLICT",
+                    message="该退款单已按不同的退货入库选项审核完成，拒绝冲突重复审批",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
+            return RefundActionResultOut(
+                refund=_serialize_refund(refund),
+                order=await _serialize_order(db, order),
+                idempotent_replay=True,
+                message="该退款单已审核通过（幂等返回），未重复退还或回补库存。",
+                trace_id=trace_id_var.get(),
+            )
+        if refund.status != "PENDING":
+            raise AppError(
+                code="REFUND_NOT_PENDING",
+                message=f"退款单当前状态为 {refund.status}，无法审核通过",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        if req.restock_inventory is not None:
+            if refund.refund_type == "PARTIAL" and req.restock_inventory is True:
+                raise AppError(
+                    code="PARTIAL_REFUND_CANNOT_RESTOCK",
+                    message="部分退款不支持整单退回库存",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            refund.restock_inventory = bool(req.restock_inventory)
+
+        already_succeeded = int(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(Refund.amount_cents), 0)).where(
+                        and_(Refund.order_id == order.order_id, Refund.status == "SUCCEEDED")
+                    )
+                )
+            ).scalar_one()
+        )
+        new_refunded_total = already_succeeded + int(refund.amount_cents)
+        if new_refunded_total > int(order.total_price):
+            raise AppError(
+                code="REFUND_AMOUNT_EXCEEDS_REMAINING",
+                message="累计退款金额超过订单总额，已拦截",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        now = _utc_now_naive()
+        is_fully_refunded = (refund.refund_type == "FULL") or (new_refunded_total == int(order.total_price))
+        to_status = "REFUNDED" if is_fully_refunded else refund.order_status_before_refund
+        if order.status != "REFUNDING":
+            raise AppError(
+                code="INVALID_ORDER_STATE_TRANSITION",
+                message=f"订单当前状态为 {order.status}，无法完成退款审核",
+                status_code=status.HTTP_409_CONFLICT,
+                details={"from_status": order.status, "to_status": to_status},
+            )
+        assert_valid_transition(order.status, to_status)
+
+        refund.status = "SUCCEEDED"
+        refund.reviewer_type = actor_role
+        refund.reviewer_id = actor_id
+        refund.review_note = req.note or "审核通过"
+        refund.processed_at = now
+
+        if is_fully_refunded and refund.restock_inventory:
+            await _restock_order_inventory_from_sold(
+                db,
+                order_id=order.order_id,
+                refund_id=int(refund.refund_id),
+                actor_type=actor_role,
+                actor_id=actor_id,
+                note=f"退款通过回补库存 {refund.refund_no}",
+            )
+
+        order.status = to_status
+        if to_status == "REFUNDED":
+            order.closing_at = now
+            order.closed_reason = (refund.reason or "全额退款完成")[:120]
+
+        db.add(
+            PaymentEvent(
+                provider=PROVIDER_MOCK_REFUND,
+                event_id=f"ref_{refund.refund_no}",
+                payment_no=refund.refund_no,
+                order_id=order.order_id,
+                event_type="REFUND_SUCCEEDED",
+                amount=int(refund.amount_cents),
+                currency=refund.currency,
+                payload_json=json.dumps(
+                    {
+                        "refund_id": int(refund.refund_id),
+                        "refund_type": refund.refund_type,
+                        "restock_inventory": bool(refund.restock_inventory),
+                    }
+                ),
+            )
+        )
+        record_order_status_event(
+            db,
+            order_id=order.order_id,
+            from_status="REFUNDING",
+            to_status=to_status,
+            event_type="REFUND_SUCCEEDED",
+            actor_type=actor_role,
+            actor_id=actor_id,
+            reason=req.note or "退款审核通过",
+            metadata={
+                "refund_id": int(refund.refund_id),
+                "refund_no": refund.refund_no,
+                "amount_cents": int(refund.amount_cents),
+                "is_fully_refunded": is_fully_refunded,
+                "restock_inventory": bool(refund.restock_inventory),
+            },
+        )
+        await db.commit()
+        await db.refresh(refund)
+        await db.refresh(order, attribute_names=["status", "closing_at", "closed_reason", "updated_at"])
+        return RefundActionResultOut(
+            refund=_serialize_refund(refund),
+            order=await _serialize_order(db, order),
+            idempotent_replay=False,
+            message=f"退款审核通过（{refund.refund_no}），订单状态已更新为 {to_status}。",
+            trace_id=trace_id_var.get(),
+        )
+
+
+async def reject_order_refund(
+    db: AsyncSession,
+    *,
+    actor_role: str,
+    actor_id: int,
+    refund_id: int,
+    req: RefundReviewRequest,
+) -> RefundActionResultOut:
+    if actor_role not in ("merchant", "admin"):
+        raise ForbiddenError("仅商家或管理员可审核退款")
+
+    async with _maybe_sqlite_write_lock(db):
+        order_id_val = (
+            await db.execute(select(Refund.order_id).where(Refund.refund_id == refund_id))
+        ).scalar_one_or_none()
+        if order_id_val is None:
+            raise NotFoundError("退款单不存在")
+
+        order_stmt = select(Order).where(Order.order_id == int(order_id_val)).options(raiseload(Order.items))
+        if db.get_bind().dialect.name != "sqlite":
+            order_stmt = order_stmt.with_for_update(key_share=True)
+        order = (await db.execute(order_stmt)).scalar_one_or_none()
+        if order is None:
+            raise NotFoundError("关联订单不存在")
+        if actor_role == "merchant":
+            await _ensure_active_merchant_for_order(db, order, actor_id)
+
+        ref_stmt = (
+            select(Refund)
+            .where(Refund.refund_id == refund_id)
+            .execution_options(populate_existing=True)
+        )
+        if db.get_bind().dialect.name != "sqlite":
+            ref_stmt = ref_stmt.with_for_update(key_share=True)
+        refund = (await db.execute(ref_stmt)).scalar_one_or_none()
+        if refund is None:
+            raise NotFoundError("退款单不存在")
+
+        if refund.status == "REJECTED":
+            return RefundActionResultOut(
+                refund=_serialize_refund(refund),
+                order=await _serialize_order(db, order),
+                idempotent_replay=True,
+                message="该退款单已驳回（幂等返回）。",
+                trace_id=trace_id_var.get(),
+            )
+        if refund.status != "PENDING":
+            raise AppError(
+                code="REFUND_NOT_PENDING",
+                message=f"退款单当前状态为 {refund.status}，无法驳回",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        now = _utc_now_naive()
+        to_status = refund.order_status_before_refund
+        if order.status != "REFUNDING":
+            raise AppError(
+                code="INVALID_ORDER_STATE_TRANSITION",
+                message=f"订单当前状态为 {order.status}，无法驳回退款",
+                status_code=status.HTTP_409_CONFLICT,
+                details={"from_status": order.status, "to_status": to_status},
+            )
+        assert_valid_transition(order.status, to_status)
+
+        refund.status = "REJECTED"
+        refund.reviewer_type = actor_role
+        refund.reviewer_id = actor_id
+        refund.review_note = req.note or "审核驳回"
+        refund.processed_at = now
+        order.status = to_status
+
+        record_order_status_event(
+            db,
+            order_id=order.order_id,
+            from_status="REFUNDING",
+            to_status=to_status,
+            event_type="REFUND_REJECTED",
+            actor_type=actor_role,
+            actor_id=actor_id,
+            reason=req.note or "退款申请被驳回",
+            metadata={"refund_id": int(refund.refund_id), "refund_no": refund.refund_no},
+        )
+        await db.commit()
+        await db.refresh(refund)
+        await db.refresh(order, attribute_names=["status", "updated_at"])
+        return RefundActionResultOut(
+            refund=_serialize_refund(refund),
+            order=await _serialize_order(db, order),
+            idempotent_replay=False,
+            message=f"退款单 {refund.refund_no} 已驳回，订单状态已恢复为 {to_status}。",
+            trace_id=trace_id_var.get(),
+        )
+
+
+async def list_order_status_events(
+    db: AsyncSession, *, actor_role: str, actor_id: int, order_ref: int | str
+) -> list[OrderStatusEventOut]:
+    order = await _resolve_order_by_ref(db, order_ref)
+    _ensure_order_read_access(order, actor_role=actor_role, actor_id=actor_id)
+    rows = (
+        (
+            await db.execute(
+                select(OrderStatusEvent)
+                .where(OrderStatusEvent.order_id == order.order_id)
+                .order_by(OrderStatusEvent.event_id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [_serialize_order_status_event(r) for r in rows]
+
+
+async def list_order_refunds(
+    db: AsyncSession, *, actor_role: str, actor_id: int, order_ref: int | str
+) -> list[RefundOut]:
+    order = await _resolve_order_by_ref(db, order_ref)
+    _ensure_order_read_access(order, actor_role=actor_role, actor_id=actor_id)
+    rows = (
+        (
+            await db.execute(
+                select(Refund)
+                .where(Refund.order_id == order.order_id)
+                .order_by(Refund.refund_id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [_serialize_refund(r) for r in rows]
+
+
+async def list_inventory_ledger(
+    db: AsyncSession,
+    *,
+    product_id: int | None = None,
+    sku_id: int | None = None,
+    order_id: int | None = None,
+    event_type: str | None = None,
+    limit: int = 50,
+) -> list[InventoryLedgerOut]:
+    stmt = select(InventoryLedger)
+    if product_id is not None:
+        stmt = stmt.where(InventoryLedger.product_id == product_id)
+    if sku_id is not None:
+        stmt = stmt.where(InventoryLedger.sku_id == sku_id)
+    if order_id is not None:
+        stmt = stmt.where(InventoryLedger.order_id == order_id)
+    if event_type is not None:
+        norm_ev = event_type.strip().upper()
+        if norm_ev not in ALLOWED_LEDGER_EVENT_TYPES:
+            raise AppError(
+                code="INVALID_LEDGER_EVENT_TYPE",
+                message=f"不支持的库存流水事件类型：{norm_ev}",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                details={"allowed_event_types": sorted(ALLOWED_LEDGER_EVENT_TYPES)},
+            )
+        stmt = stmt.where(InventoryLedger.event_type == norm_ev)
+    stmt = stmt.order_by(InventoryLedger.ledger_id.desc()).limit(max(1, min(int(limit), 200)))
+    rows = (await db.execute(stmt)).scalars().all()
+    return [_serialize_inventory_ledger(r) for r in rows]
+

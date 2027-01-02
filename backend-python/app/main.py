@@ -154,8 +154,8 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
-        version="2.0.0-p1.2",
-        description="拼宝东智能商城 FastAPI 后端 v2（P1.2：统一用户/角色/地址/商家与 JSONB SPU/SKU 规范化，兼容 v1 接口与 SQLite 回退）",
+        version="2.0.0-p1.3",
+        description="拼宝东智能商城 FastAPI 后端 v2（P1.3：库存流水、退款、订单状态机与 PG FOR UPDATE SKIP LOCKED 并发体系）",
         lifespan=lifespan,
     )
 
@@ -199,7 +199,7 @@ def create_app() -> FastAPI:
         return {
             "status": "ok",
             "service": settings.app_name,
-            "version": f"2.0.0-p1.2-{settings.db_dialect}",
+            "version": f"2.0.0-p1.3-{settings.db_dialect}",
             "trace_id": trace_id_var.get(),
         }
 
